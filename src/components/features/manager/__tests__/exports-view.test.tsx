@@ -1,13 +1,19 @@
 import React from "react";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { ExportsView } from "../exports/exports-view";
+
+const router = vi.hoisted(() => ({ push: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
 describe("ExportsView", () => {
   it("affiche les totaux synthétiques d'heures et d'absences", () => {
     render(
       <ExportsView
-        initialSummary={{
+        month={1}
+        year={2027}
+        pendingCount={0}
+        summary={{
           totalHours: 1248.5,
           totalAbsences: 3,
           totalEmployees: 12,
@@ -21,21 +27,15 @@ describe("ExportsView", () => {
     expect(screen.getByText(/Export Paie Conforme HCR/i)).toBeDefined();
   });
 
-  it("met à jour l'URL de téléchargement direct lors du changement de mois", () => {
-    render(
-      <ExportsView
-        initialSummary={{
-          totalHours: 100,
-          totalAbsences: 0,
-          totalEmployees: 2,
-        }}
-      />
-    );
+  it("exporte le mois affiché et recharge l'aperçu quand on change de mois", () => {
+    render(<ExportsView month={1} year={2027} pendingCount={0} summary={{ totalHours: 100, totalAbsences: 0, totalEmployees: 2 }} />);
+    expect(screen.getByRole("link", { name: /Télécharger le CSV/i }).getAttribute("href")).toBe("/api/manager/export-paie?month=1&year=2027");
+    fireEvent.click(screen.getByRole("button", { name: /Mois précédent/i }));
+    expect(router.push).toHaveBeenCalledWith("/manager/paie?month=12&year=2026");
+  });
 
-    const prevMonthBtn = screen.getByRole("button", { name: /Mois précédent/i });
-    fireEvent.click(prevMonthBtn);
-
-    const downloadLink = screen.getByRole("link", { name: /Télécharger le CSV Paie Conforme/i });
-    expect(downloadLink.getAttribute("href")).toContain("/api/manager/export-paie?month=");
+  it("prévient que l'export est incomplet tant qu'il reste des pointages à arbitrer", () => {
+    render(<ExportsView month={1} year={2027} pendingCount={3} summary={{ totalHours: 0, totalAbsences: 0, totalEmployees: 0 }} />);
+    expect(screen.getByText(/3 pointages de ce mois restent à arbitrer/)).toBeDefined();
   });
 });

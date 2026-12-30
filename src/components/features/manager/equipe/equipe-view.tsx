@@ -12,9 +12,10 @@ import type { Role } from "@prisma/client";
 interface EquipeViewProps {
   initialUsers: UserListItem[];
   currentUserId?: string;
+  canManage?: boolean;
 }
 
-export function EquipeView({ initialUsers, currentUserId }: EquipeViewProps) {
+export function EquipeView({ initialUsers, currentUserId, canManage = false }: EquipeViewProps) {
   const [users, setUsers] = useState<UserListItem[]>(initialUsers);
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState<string>("ALL");
@@ -76,17 +77,19 @@ export function EquipeView({ initialUsers, currentUserId }: EquipeViewProps) {
             Gestion de l&apos;Équipe
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Gérez les fiches salariés, volumes contractuels et statuts d&apos;activité des équipiers.
+            {canManage
+              ? "Gérez les fiches salariés, volumes contractuels et statuts d'activité des équipiers."
+              : "Consultation seule : les comptes sont créés et modifiés par un administrateur."}
           </p>
         </div>
 
-        <Button
+        {canManage && <Button
           onClick={handleOpenCreate}
           className="bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-1.5"
         >
           <Plus className="w-4 h-4" />
           Ajouter un collaborateur
-        </Button>
+        </Button>}
       </div>
 
       {/* Barre de filtres */}
@@ -153,6 +156,7 @@ export function EquipeView({ initialUsers, currentUserId }: EquipeViewProps) {
         onEdit={handleOpenEdit}
         onToggleStatus={handleOpenToggleStatus}
         currentUserId={currentUserId}
+        canManage={canManage}
       />
 
       {/* Modal Ajout/Modification */}

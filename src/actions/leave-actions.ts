@@ -1,8 +1,8 @@
 "use server";
 
 import { Prisma } from "@prisma/client";
-import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
+import { refreshViews } from "@/lib/refresh-views";
 import { requireUserWithRoles } from "@/lib/auth";
 import { canReserveLeave, leaveDate, leaveInterval, leaveKey } from "@/lib/leave-utils";
 import { CreateLeaveSchema, ReviewLeaveSchema } from "@/schemas/validations";
@@ -11,15 +11,9 @@ function json(value: unknown): Prisma.InputJsonValue {
   return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 }
 
-function refresh() {
-  revalidatePath("/salarie/planning");
-  revalidatePath("/manager/arbitrage");
-  revalidatePath("/manager/planning");
-  revalidatePath("/manager/planning-salarie");
-}
-
 export async function createLeaveRequest(input: unknown) {
   try {
+    refreshViews();
     const user = await requireUserWithRoles(["SALARIE"]);
     const data = CreateLeaveSchema.parse(input);
     const result = await prisma.$transaction(async (tx) => {
@@ -50,7 +44,6 @@ export async function createLeaveRequest(input: unknown) {
       } });
       return leave;
     });
-    refresh();
     return { success: true as const, data: result };
   } catch (error) {
     return { success: false as const, error: error instanceof Error ? error.message : "Erreur inattendue." };
@@ -59,6 +52,7 @@ export async function createLeaveRequest(input: unknown) {
 
 export async function reviewLeaveRequest(input: unknown) {
   try {
+    refreshViews();
     const manager = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
     const data = ReviewLeaveSchema.parse(input);
     const result = await prisma.$transaction(async (tx) => {
@@ -116,7 +110,6 @@ export async function reviewLeaveRequest(input: unknown) {
       } });
       return { conflicts: [], leave: updated };
     });
-    refresh();
     return { success: true as const, data: result };
   } catch (error) {
     return { success: false as const, error: error instanceof Error ? error.message : "Erreur inattendue." };

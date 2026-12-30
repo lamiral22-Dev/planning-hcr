@@ -10,6 +10,9 @@ function hashPassword(password: string): string {
 }
 
 async function main() {
+  if (process.env.ALLOW_DEMO_SEED !== "true") {
+    throw new Error("Ce script efface toute la base. Relancez-le avec ALLOW_DEMO_SEED=true sur une base de test uniquement.");
+  }
   console.log("🌱 Début du seed de test...");
 
   // Nettoyage préalable dans l'ordre des contraintes de clés étrangères
@@ -19,6 +22,7 @@ async function main() {
   await prisma.shiftReplacementRequest.deleteMany();
   await prisma.restaurantClosure.deleteMany();
   await prisma.shift.deleteMany();
+  await prisma.leaveRequest.deleteMany();
   await prisma.masterTemplate.deleteMany();
   await prisma.restaurantSlot.deleteMany();
   await prisma.user.deleteMany();
@@ -26,6 +30,18 @@ async function main() {
   const defaultPasswordHash = hashPassword("password123");
 
   // 1. Création des utilisateurs
+  await prisma.user.create({
+    data: {
+      matricule: "ADM-001",
+      email: "admin@resto.fr",
+      passwordHash: defaultPasswordHash,
+      firstName: "Camille",
+      lastName: "Administrateur",
+      role: "SUPER_ADMIN",
+      contractWeeklyHours: 39.0,
+    },
+  });
+
   // Manager
   const manager = await prisma.user.create({
     data: {

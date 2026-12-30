@@ -2,9 +2,10 @@
 
 import React, { useState } from "react";
 import { format } from "date-fns";
-import { fr } from "date-fns/locale";
 import { Button } from "@/components/ui/button";
 import { arbitrateTimeEntry } from "@/actions/time-actions";
+import { QUALIFICATION_LABELS } from "@/lib/export-utils";
+import { appDayKey, appInterval, formatAppTime, toAppTime } from "@/lib/time-utils";
 import { QuickStatusDialog } from "./quick-status-dialog";
 import type { QualificationStatus } from "@prisma/client";
 
@@ -14,8 +15,9 @@ export interface DiscrepancyItem {
   shiftId: string;
   employeeName: string;
   date: Date | string;
-  plannedStart: Date | string;
-  plannedEnd: Date | string;
+  /** null : service non prévu au planning. */
+  plannedStart: Date | string | null;
+  plannedEnd: Date | string | null;
   rawClockIn?: Date | string | null;
   rawClockOut?: Date | string | null;
   roundedClockOut?: Date | string | null;
@@ -25,10 +27,9 @@ export interface DiscrepancyItem {
 
 interface ContradictoryTableProps {
   items: DiscrepancyItem[];
-  onRefresh: () => void;
 }
 
-export function ContradictoryTable({ items, onRefresh }: ContradictoryTableProps) {
+export function ContradictoryTable({ items }: ContradictoryTableProps) {
   // Ligne en cours de rectification
   const [editingId, setEditingId] = useState<string | null>(null);
   const [correctedIn, setCorrectedIn] = useState("");
@@ -44,12 +45,13 @@ export function ContradictoryTable({ items, onRefresh }: ContradictoryTableProps
 
   const startEdit = (item: DiscrepancyItem) => {
     setEditingId(item.id);
-    const inDate = item.rawClockIn ? new Date(item.rawClockIn) : new Date(item.plannedStart);
-    const outDate = item.rawClockOut ? new Date(item.rawClockOut) : new Date(item.plannedEnd);
+    const inDate = item.rawClockIn ?? item.plannedStart;
+    const outDate = item.roundedClockOut ?? item.rawClockOut ?? item.plannedEnd;
 
-    setCorrectedIn(inDate.toTimeString().slice(0, 5));
-    setCorrectedOut(outDate.toTimeString().slice(0, 5));
-    setQualification("HEURES_MODIFIEES");
+    setCorrectedIn(inDate ? formatAppTime(inDate) : "");
+    setCorrectedOut(outDate ? formatAppTime(outDate) : "");
+    // Un retard signalé reste un retard ; un oubli de fin de service devient des heures modifiées.
+    setQualification(item.currentQualification === "RETARD" ? "RETARD" : "HEURES_MODIFIEES");
     setArbitrationReason("");
     setError(null);
   };
@@ -65,15 +67,14 @@ export function ContradictoryTable({ items, onRefresh }: ContradictoryTableProps
       return;
     }
 
+    if (!correctedIn || !correctedOut) {
+      setError("Indiquez l'heure de début et l'heure de fin retenues.");
+      return;
+    }
+
     setIsSubmitting(true);
     setError(null);
-
-    const baseDateStr = new Date(item.date).toISOString().slice(0, 10);
-    const finalIn = new Date(`${baseDateStr}T${correctedIn}:00`);
-    let finalOut = new Date(`${baseDateStr}T${correctedOut}:00`);
-    if (finalOut <= finalIn) {
-      finalOut = new Date(finalOut.getTime() + 24 * 60 * 60 * 1000);
-    }
+    const { startTime: finalIn, endTime: finalOut } = appInterval(appDayKey(item.date), correctedIn, correctedOut);
 
     const res = await arbitrateTimeEntry({
       timeEntryId: item.timeEntryId,
@@ -86,7 +87,6 @@ export function ContradictoryTable({ items, onRefresh }: ContradictoryTableProps
     if (res.success) {
       setIsSubmitting(false);
       setEditingId(null);
-      onRefresh();
     } else {
       setError(res.error);
       setIsSubmitting(false);
@@ -127,11 +127,11 @@ export function ContradictoryTable({ items, onRefresh }: ContradictoryTableProps
               const isEditing = editingId === item.id;
               const hasNoClocking = !item.timeEntryId;
 
-              const planStartStr = format(new Date(item.plannedStart), "HH:mm");
-              const planEndStr = format(new Date(item.plannedEnd), "HH:mm");
-
-              const rawInStr = item.rawClockIn ? format(new Date(item.rawClockIn), "HH:mm") : "-";
-              const rawOutStr = item.rawClockOut ? format(new Date(item.rawClockOut), "HH:mm") : "-";
+              const plannedStr = item.plannedStart && item.plannedEnd
+                ? `${formatAppTime(item.plannedStart)} - ${formatAppTime(item.plannedEnd)}`
+                : "Non prévu";
+              const rawInStr = item.rawClockIn ? formatAppTime(item.rawClockIn) : "-";
+              const rawOutStr = item.rawClockOut ? formatAppTime(item.rawClockOut) : "oubliée";
 
               return (
                 <tr key={item.id} className="hover:bg-slate-50/50 transition-colors">
@@ -139,13 +139,13 @@ export function ContradictoryTable({ items, onRefresh }: ContradictoryTableProps
                   <td className="p-3 align-top font-medium text-slate-900">
                     <div className="font-bold">{item.employeeName}</div>
                     <div className="text-slate-500 text-[11px]">
-                      {format(new Date(item.date), "dd/MM/yyyy", { locale: fr })}
+                      {format(toAppTime(new Date(item.date)), "dd/MM/yyyy")}
                     </div>
                   </td>
 
                   {/* Shift planifié */}
                   <td className="p-3 align-top text-slate-700">
-                    <span className="font-semibold">{planStartStr} - {planEndStr}</span>
+                    <span className="font-semibold">{plannedStr}</span>
                   </td>
 
                   {/* Pointage Brut */}
@@ -160,7 +160,7 @@ export function ContradictoryTable({ items, onRefresh }: ContradictoryTableProps
                         <div>Fin : {rawOutStr}</div>
                         {item.roundedClockOut && (
                           <div className="text-[10px] text-slate-400">
-                            Arrondi : {format(new Date(item.roundedClockOut), "HH:mm")}
+                            Arrondi : {formatAppTime(item.roundedClockOut)}
                           </div>
                         )}
                       </div>
@@ -198,17 +198,17 @@ export function ContradictoryTable({ items, onRefresh }: ContradictoryTableProps
                           }
                           className="w-full border border-slate-300 rounded px-2 py-1 text-xs"
                         >
-                          <option value="HEURES_MODIFIEES">HEURES_MODIFIEES</option>
-                          <option value="CONFORME">CONFORME</option>
-                          <option value="RETARD">RETARD</option>
-                          <option value="ABSENT_INJUSTIFIE">ABSENT_INJUSTIFIE</option>
-                          <option value="MALADIE">MALADIE</option>
-                          <option value="VACANCES">VACANCES</option>
+                          <option value="HEURES_MODIFIEES">{QUALIFICATION_LABELS.HEURES_MODIFIEES}</option>
+                          <option value="CONFORME">{QUALIFICATION_LABELS.CONFORME}</option>
+                          <option value="RETARD">{QUALIFICATION_LABELS.RETARD}</option>
+                          <option value="ABSENT_INJUSTIFIE">{QUALIFICATION_LABELS.ABSENT_INJUSTIFIE}</option>
+                          <option value="MALADIE">{QUALIFICATION_LABELS.MALADIE}</option>
+                          <option value="VACANCES">{QUALIFICATION_LABELS.VACANCES}</option>
                         </select>
                       </div>
                     ) : (
                       <span className="text-slate-500">
-                        {item.currentQualification ?? "En attente"}
+                        {item.currentQualification ? QUALIFICATION_LABELS[item.currentQualification] : "En attente"}
                       </span>
                     )}
                   </td>
@@ -283,9 +283,8 @@ export function ContradictoryTable({ items, onRefresh }: ContradictoryTableProps
           onClose={() => setQuickStatusTarget(null)}
           shiftId={quickStatusTarget.shiftId}
           employeeName={quickStatusTarget.employeeName}
-          plannedStartTime={quickStatusTarget.plannedStart}
-          plannedEndTime={quickStatusTarget.plannedEnd}
-          onSuccess={onRefresh}
+          plannedStartTime={quickStatusTarget.plannedStart ?? undefined}
+          plannedEndTime={quickStatusTarget.plannedEnd ?? undefined}
         />
       )}
     </div>

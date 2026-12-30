@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
 import {
   requestShiftSwap,
   respondToSwapRequest,
@@ -39,6 +39,16 @@ vi.mock("@/lib/prisma", () => ({
 describe("swap-actions.ts", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // Les services de ces tests sont à venir : un service commencé ne s'échange plus.
+    vi.useFakeTimers({ now: new Date("2025-01-01T00:00:00Z"), toFake: ["Date"] });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("refuse d'échanger un service déjà commencé", async () => {
+    vi.spyOn(auth, "getCurrentUser").mockResolvedValue({ id: "sal-1", email: "a@b.fr", role: "SALARIE", firstName: "A", lastName: "B" });
+    vi.mocked(prisma.shift.findUnique).mockResolvedValue({ id: "s", userId: "sal-1", status: "PUBLIE", startTime: new Date("2024-12-31T10:00:00Z") } as any);
+    expect(await requestShiftSwap({ shiftId: "s", targetUserId: "sal-2" })).toMatchObject({ success: false, code: "SHIFT_STARTED" });
+    expect(prisma.shiftSwap.create).not.toHaveBeenCalled();
   });
 
   describe("requestShiftSwap", () => {
@@ -86,6 +96,7 @@ describe("swap-actions.ts", () => {
 
       vi.mocked(prisma.shiftSwap.findFirst).mockResolvedValue(null);
       vi.mocked(prisma.user.findUnique).mockResolvedValue({
+        isActive: true,
         id: "sal-2",
       } as any);
 

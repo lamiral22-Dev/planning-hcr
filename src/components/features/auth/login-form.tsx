@@ -109,6 +109,15 @@ export function LoginForm({ isDemoMode }: LoginFormProps) {
           >
             👔 Se connecter en tant que Manager
           </button>
+
+          <button
+            type="button"
+            onClick={() => handleQuickLogin("admin@resto.fr")}
+            disabled={isPending}
+            className="w-full flex items-center justify-center gap-2 py-3 px-4 bg-slate-700 hover:bg-slate-800 active:bg-slate-900 text-white font-bold rounded-xl text-sm transition-all shadow-sm disabled:opacity-50"
+          >
+            🔑 Se connecter en tant qu&apos;Administrateur
+          </button>
         </div>
       )}
 
@@ -181,12 +190,12 @@ export function LoginForm({ isDemoMode }: LoginFormProps) {
       {/* Mode Démo : Bouton discret de réinitialisation */}
       {isDemoMode && (
         <div className="border-t border-gray-100 pt-3 text-center">
-          <a
-            href="/api/dev/seed"
+          <form action="/api/dev/seed" method="post"><button
+            type="submit"
             className="text-xs text-gray-500 hover:text-gray-800 font-medium inline-flex items-center gap-1.5 py-1 px-3 rounded-lg hover:bg-gray-100 transition-colors"
           >
             ⚙️ Réinitialiser les données de test
-          </a>
+          </button></form>
         </div>
       )}
     </div>

@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
 import { BoursesView } from "@/components/features/salarie/bourses/bourses-view";
 import { redirect } from "next/navigation";
+import { formatAppDay, formatAppTime } from "@/lib/time-utils";
 
 export default async function SalarieBoursesPage({
   searchParams,
@@ -39,7 +40,8 @@ export default async function SalarieBoursesPage({
   const colleaguesRaw = await prisma.user.findMany({
     where: {
       id: { not: user.id },
-      role: "SALARIE",
+      role: { in: ["SALARIE", "MANAGER"] },
+      isActive: true,
     },
     select: {
       id: true,
@@ -58,12 +60,6 @@ export default async function SalarieBoursesPage({
     orderBy: { startTime: "asc" },
   });
 
-  const formatTime = (d: Date) =>
-    d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
-
-  const formatDate = (d: Date) =>
-    d.toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
-
   const sentSwaps = sentSwapsRaw.map((s) => ({
     id: s.id,
     shiftId: s.shiftId,
@@ -75,8 +71,8 @@ export default async function SalarieBoursesPage({
     createdAt: s.createdAt,
     requesterName: `${user.firstName} ${user.lastName}`,
     targetUserName: `${s.targetUser.firstName} ${s.targetUser.lastName}`,
-    shiftDateStr: formatDate(s.shift.startTime),
-    shiftTimeStr: `${formatTime(s.shift.startTime)} - ${formatTime(s.shift.endTime)}`,
+    shiftDateStr: formatAppDay(s.shift.startTime),
+    shiftTimeStr: `${formatAppTime(s.shift.startTime)} - ${formatAppTime(s.shift.endTime)}`,
   }));
 
   const receivedSwaps = receivedSwapsRaw.map((s) => ({
@@ -90,13 +86,13 @@ export default async function SalarieBoursesPage({
     createdAt: s.createdAt,
     requesterName: `${s.requester.firstName} ${s.requester.lastName}`,
     targetUserName: `${user.firstName} ${user.lastName}`,
-    shiftDateStr: formatDate(s.shift.startTime),
-    shiftTimeStr: `${formatTime(s.shift.startTime)} - ${formatTime(s.shift.endTime)}`,
+    shiftDateStr: formatAppDay(s.shift.startTime),
+    shiftTimeStr: `${formatAppTime(s.shift.startTime)} - ${formatAppTime(s.shift.endTime)}`,
   }));
 
   const myEligibleShifts = myEligibleShiftsRaw.map((s) => ({
     id: s.id,
-    label: `${formatDate(s.startTime)} (${formatTime(s.startTime)} - ${formatTime(s.endTime)})`,
+    label: `${formatAppDay(s.startTime)} (${formatAppTime(s.startTime)} - ${formatAppTime(s.endTime)})`,
   }));
 
   const colleagues = colleaguesRaw.map((c) => ({

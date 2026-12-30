@@ -11,22 +11,26 @@ export const CredentialsSchema = z.object({
   password: z.string().min(1, "Mot de passe requis"),
 });
 export const EmailSchema = CredentialsSchema.shape.email;
+export const NewPasswordSchema = z
+  .string({ required_error: "Le mot de passe est obligatoire" })
+  .min(8, "Le mot de passe doit comporter au moins 8 caractères")
+  .max(200, "Le mot de passe est trop long");
+export const ChangePasswordSchema = z.object({
+  currentPassword: z.string().min(1, "Le mot de passe actuel est obligatoire"),
+  newPassword: NewPasswordSchema,
+});
 export const UserFilterSchema = z.object({
   role: z.enum(["SALARIE", "MANAGER", "SUPER_ADMIN"]).optional(),
   isActive: z.boolean().optional(),
   search: z.string().optional(),
 });
-export const ClockInInputSchema = z.object({
-  userId: IdSchema.optional(),
-  shiftId: IdSchema.optional(),
-}).optional();
 export const ClockOutInputSchema = z.object({
   timeEntryId: IdSchema,
-  discrepancyReason: z.string().optional(),
+  discrepancyReason: z.string().trim().max(1000).optional(),
 });
 export const OperationalStatusSchema = z.object({
   shiftId: IdSchema,
-  qualification: z.enum(["CONFORME", "HEURES_MODIFIEES", "RETARD", "ABSENT_INJUSTIFIE", "MALADIE", "VACANCES"]),
+  qualification: z.enum(["ABSENT_INJUSTIFIE", "MALADIE", "VACANCES"]),
   reason: z.string().optional(),
 });
 export const ReplacementResponseSchema = z.object({ requestId: IdSchema, accepted: z.boolean() });
@@ -89,9 +93,14 @@ export const ShiftSchema = z
     path: ["endTime"],
   });
 
-export const AcknowledgeShiftSchema = z.object({
-  shiftId: z.string().min(1, "L'identifiant du shift est requis"),
-  acknowledgedAt: z.coerce.date().default(() => new Date()),
+export const AcknowledgePlanningSchema = z.object({
+  shifts: z.array(z.object({ id: IdSchema, planningVersion: z.number().int().positive() })).min(1).max(200),
+});
+
+export const DerogationRefusalSchema = z.object({
+  shiftId: IdSchema,
+  planningVersion: z.number().int().positive(),
+  comment: z.string().trim().max(1000).optional(),
 });
 
 export const DerogationAgreementSchema = z.object({
@@ -193,7 +202,10 @@ export const MissedClockInSchema = z.object({
   shiftId: z.string().min(1, "L'identifiant du shift est obligatoire"),
   actualStartTime: z.coerce.date(),
   actualEndTime: z.coerce.date(),
-  reason: z.string().min(1, "Le motif de régularisation est obligatoire"),
+  reason: z.string().trim().min(1, "Le motif de régularisation est obligatoire"),
+}).refine((data) => data.actualEndTime > data.actualStartTime, {
+  message: "L'heure de fin doit être postérieure à l'heure de début.",
+  path: ["actualEndTime"],
 });
 
 // --- USER MANAGEMENT SCHEMAS ---
@@ -225,10 +237,7 @@ export const CreateUserSchema = z.object({
     .max(48, "Le volume horaire ne peut excéder 48h (plafond légal)")
     .default(35.0),
   cpAdjustment: z.number().min(-3650).max(3650).default(0),
-  password: z
-    .string()
-    .min(6, "Le mot de passe doit comporter au moins 6 caractères")
-    .optional(),
+  password: NewPasswordSchema,
   isActive: z.boolean().default(true),
 });
 
@@ -265,11 +274,7 @@ export const UpdateUserSchema = z.object({
     .max(48, "Le volume horaire ne peut excéder 48h")
     .optional(),
   cpAdjustment: z.number().min(-3650).max(3650).optional(),
-  password: z
-    .string()
-    .min(6, "Le mot de passe doit comporter au moins 6 caractères")
-    .optional()
-    .or(z.literal("")),
+  password: NewPasswordSchema.optional().or(z.literal("")),
   isActive: z.boolean().optional(),
 });
 

@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { refreshViews } from "@/lib/refresh-views";
 import { requireUserWithRoles, getCurrentUser } from "@/lib/auth";
 import {
   RestaurantSlotSchema, AssignRestaurantSlotSchema, RestaurantClosureSchema,
@@ -28,6 +29,7 @@ function json(value: unknown): Prisma.InputJsonValue {
 
 export async function saveRestaurantSlot(input: unknown): Promise<RestaurantActionResult<RestaurantSlot>> {
   try {
+    refreshViews();
     const actor = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
     const slot = RestaurantSlotSchema.parse(input);
     const result = await prisma.$transaction(async (tx) => {
@@ -66,6 +68,7 @@ export async function toggleRestaurantClosure(
   date: string,
 ): Promise<RestaurantActionResult<{ closed: boolean }>> {
   try {
+    refreshViews();
     const actor = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
     ({ slotId, date } = RestaurantClosureSchema.parse({ slotId, date }));
     const parsedDate = new Date(`${date}T12:00:00`);
@@ -124,6 +127,7 @@ export async function assignRestaurantSlot(
   input: unknown,
 ): Promise<RestaurantActionResult<Shift | { requestId: string; pending: true }>> {
   try {
+    refreshViews();
     const actor = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
     const { slotId, userId, date, forceOverrideLeave } = AssignRestaurantSlotSchema.parse(input);
     const startOfDay = shiftDatesForDay(date, "00:00", "23:59").startTime;
@@ -181,9 +185,13 @@ export async function assignRestaurantSlot(
         return { success: false as const, error: "Libérez d'abord cette case avant de modifier le congé." };
       }
 
+      const settings = await tx.companySettings.findUnique({ where: { id: "default" } });
+      const noticeDays = settings?.noticeDelayDays ?? 8;
+
       if (occupied) {
-        const notice = checkNoticePeriod(occupied.startTime);
-        if (notice.requiresDerogation && occupied.userId !== userId) {
+        // Un brouillon n'a pas été communiqué : il se réaffecte librement, sans accord du salarié.
+        const notice = checkNoticePeriod(occupied.startTime, new Date(), noticeDays);
+        if (notice.requiresDerogation && occupied.status !== "BROUILLON") {
           const pending = await tx.shiftReplacementRequest.findFirst({
             where: { shiftId: occupied.id, proposedUserId: userId, status: "EN_ATTENTE" },
           });
@@ -210,15 +218,12 @@ export async function assignRestaurantSlot(
         });
         const violation = validateAssignment(existing, slotShift);
         if (violation) return { success: false as const, error: violation.error };
-        const settings = await tx.companySettings.findUnique({ where: { id: "default" } });
-        const late = checkNoticePeriod(slotShift.startTime, new Date(), settings?.noticeDelayDays ?? 8).requiresDerogation;
         const updated = await tx.shift.update({
           where: { id: occupied.id },
           data: {
             userId,
-            status: late ? "EN_ATTENTE_DEROGATION" : occupied.status,
-            isLateModification: late,
-            derogationRequestedAt: late ? new Date() : null,
+            isLateModification: false,
+            derogationRequestedAt: null,
             derogationAcceptedAt: null,
             acknowledgedAt: null,
             planningVersion: occupied.planningVersion + 1,
@@ -243,17 +248,16 @@ export async function assignRestaurantSlot(
       });
       const violation = validateAssignment(existing, slotShift);
       if (violation) return { success: false as const, error: violation.error };
-      const settings = await tx.companySettings.findUnique({ where: { id: "default" } });
-      const late = checkNoticePeriod(slotShift.startTime, new Date(), settings?.noticeDelayDays ?? 8).requiresDerogation;
+      // L'affectation est un brouillon, invisible du salarié jusqu'à la publication, qui demandera
+      // son accord si le délai de prévenance n'est plus respecté.
+      const late = checkNoticePeriod(slotShift.startTime, new Date(), noticeDays).requiresDerogation;
       const created = await tx.shift.create({
         data: {
           userId,
           slotId,
           startTime: slotShift.startTime,
           endTime: slotShift.endTime,
-          status: late ? "EN_ATTENTE_DEROGATION" : "BROUILLON",
-          isLateModification: late,
-          derogationRequestedAt: late ? new Date() : null,
+          status: "BROUILLON",
           leaveRequestId: late && leaves.length ? leaves[0].id : null,
           leaveAction: late && leaves.length ? "OVERRIDE" : null,
         },
@@ -284,8 +288,9 @@ export async function respondToReplacementRequest(
   accepted: boolean,
 ): Promise<RestaurantActionResult<Shift | ShiftReplacementRequest>> {
   try {
+    refreshViews();
     const user = await getCurrentUser();
-    if (!user || user.role !== "SALARIE") return { success: false, error: "Accès réservé au salarié concerné." };
+    if (!user) return { success: false, error: "Accès réservé au salarié concerné." };
     ({ requestId, accepted } = ReplacementResponseSchema.parse({ requestId, accepted }));
     return await prisma.$transaction(async (tx) => {
       const initialRequest = await tx.shiftReplacementRequest.findUnique({
@@ -387,6 +392,7 @@ export async function duplicateRestaurantWeek(
   periodEnd: string,
 ): Promise<RestaurantActionResult<{ createdCount: number; skippedCount: number }>> {
   try {
+    refreshViews();
     const actor = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
     ({ sourceWeek, periodStart, periodEnd } = DuplicateRestaurantWeekSchema.parse({ sourceWeek, periodStart, periodEnd }));
     const source = new Date(`${sourceWeek}T12:00:00`);
@@ -482,16 +488,13 @@ export async function duplicateRestaurantWeek(
             skippedCount++;
             continue;
           }
-          const late = checkNoticePeriod(targetTimes.startTime).requiresDerogation;
           const created = await tx.shift.create({
             data: {
               slotId: slot.id,
               userId: sourceShift.userId,
               startTime: targetTimes.startTime,
               endTime: targetTimes.endTime,
-              status: late ? "EN_ATTENTE_DEROGATION" : "BROUILLON",
-              isLateModification: late,
-              derogationRequestedAt: late ? new Date() : null,
+              status: "BROUILLON",
             },
           });
           await tx.auditLog.create({
@@ -525,6 +528,7 @@ export async function duplicateRestaurantWeek(
 
 export async function archiveRestaurantSlot(slotId: string): Promise<RestaurantActionResult<RestaurantSlot>> {
   try {
+    refreshViews();
     const actor = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
     slotId = IdSchema.parse(slotId);
     return await prisma.$transaction(async (tx) => {

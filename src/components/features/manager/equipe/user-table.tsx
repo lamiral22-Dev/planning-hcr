@@ -11,6 +11,7 @@ interface UserTableProps {
   onEdit: (user: UserListItem) => void;
   onToggleStatus: (user: UserListItem) => void;
   currentUserId?: string;
+  canManage?: boolean;
 }
 
 export function UserTable({
@@ -18,6 +19,7 @@ export function UserTable({
   onEdit,
   onToggleStatus,
   currentUserId,
+  canManage = false,
 }: UserTableProps) {
   if (users.length === 0) {
     return (
@@ -40,7 +42,7 @@ export function UserTable({
             <th className="px-4 py-3">Contrat Hebdo</th>
             <th className="px-4 py-3">Ajustement CP</th>
             <th className="px-4 py-3">Statut</th>
-            <th className="px-4 py-3 text-right">Actions</th>
+            {canManage && <th className="px-4 py-3 text-right">Actions</th>}
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
@@ -96,7 +98,7 @@ export function UserTable({
                     </span>
                   )}
                 </td>
-                <td className="px-4 py-3 text-right space-x-1">
+                {canManage && <td className="px-4 py-3 text-right space-x-1">
                   <Button
                     variant="outline"
                     size="sm"
@@ -137,7 +139,7 @@ export function UserTable({
                       </>
                     )}
                   </Button>
-                </td>
+                </td>}
               </tr>
             );
           })}

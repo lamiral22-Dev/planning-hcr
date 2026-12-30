@@ -2,13 +2,15 @@ import React from "react";
 import { Button } from "@/components/ui/button";
 
 export interface AcknowledgmentBannerProps {
-  planningVersion: number;
+  shiftCount: number;
+  lastDay: string;
   onAcknowledge: () => void;
   isLoading?: boolean;
 }
 
 export function AcknowledgmentBanner({
-  planningVersion,
+  shiftCount,
+  lastDay,
   onAcknowledge,
   isLoading,
 }: AcknowledgmentBannerProps) {
@@ -18,12 +20,11 @@ export function AcknowledgmentBanner({
         <div className="flex items-center gap-2">
           <span className="text-blue-600 font-bold text-base">📋 Émargement obligatoire</span>
           <span className="text-xs bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded-full">
-            Version {planningVersion}
+            {shiftCount} service{shiftCount > 1 ? "s" : ""}
           </span>
         </div>
         <p className="text-xs text-blue-900 leading-relaxed">
-          Conformément au code du travail et à la convention HCR, vous devez attester avoir pris
-          connaissance de votre planning.
+          Relisez vos services jusqu&apos;au {lastDay}, puis signez une seule fois pour l&apos;ensemble.
         </p>
       </div>
 

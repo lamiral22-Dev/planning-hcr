@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { refreshViews } from "@/lib/refresh-views";
 import { requireUserWithRoles } from "@/lib/auth";
 import {
   MasterTemplateSchema,
@@ -40,6 +41,7 @@ export async function upsertMasterTemplate(
   input: MasterTemplateInput
 ): Promise<ActionResult> {
   try {
+    refreshViews();
     const manager = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
     const validated = MasterTemplateSchema.parse(input);
 
@@ -109,6 +111,7 @@ export async function upsertMasterTemplate(
  */
 export async function deleteMasterTemplate(id: string): Promise<ActionResult> {
   try {
+    refreshViews();
     const manager = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
     id = IdSchema.parse(id);
 

@@ -1,57 +1,34 @@
-import React from "react";
-import { prisma } from "@/lib/prisma";
 import { ExportsView } from "@/components/features/manager/exports/exports-view";
-import { startOfMonth, endOfMonth } from "date-fns";
+import { loadPayrollEntries, payrollPeriod, summarizePayroll } from "@/lib/payroll";
+import { loadPendingClockings } from "@/lib/pending-clockings";
+import { toAppTime } from "@/lib/time-utils";
 
 export const dynamic = "force-dynamic";
 
-export default async function ManagerExportsPage() {
+export default async function ManagerExportsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ month?: string; year?: string }>;
+}) {
+  const params = await searchParams;
   const now = new Date();
-  const start = startOfMonth(now);
-  const end = endOfMonth(now);
+  const today = toAppTime(now);
+  const requestedMonth = Number(params.month);
+  const requestedYear = Number(params.year);
+  const month = Number.isInteger(requestedMonth) && requestedMonth >= 1 && requestedMonth <= 12
+    ? requestedMonth : today.getMonth() + 1;
+  const year = Number.isInteger(requestedYear) && requestedYear >= 2020 && requestedYear <= 2100
+    ? requestedYear : today.getFullYear();
 
-  const entries = await prisma.timeEntry.findMany({
-    where: {
-      clockInTime: {
-        gte: start,
-        lte: end,
-      },
-    },
-    select: {
-      id: true,
-      userId: true,
-      clockInTime: true,
-      roundedClockOutTime: true,
-      qualification: true,
-    },
-  });
-
-  const distinctUsers = new Set(entries.map((e) => e.userId));
-  let totalHours = 0;
-  let totalAbsences = 0;
-
-  for (const entry of entries) {
-    if (
-      entry.qualification === "ABSENT_INJUSTIFIE" ||
-      entry.qualification === "MALADIE" ||
-      entry.qualification === "VACANCES"
-    ) {
-      totalAbsences++;
-    } else if (entry.roundedClockOutTime) {
-      const diffMs = entry.roundedClockOutTime.getTime() - entry.clockInTime.getTime();
-      if (diffMs > 0) {
-        totalHours += diffMs / (1000 * 60 * 60);
-      }
-    }
-  }
+  const period = payrollPeriod(year, month);
+  const [entries, pending] = await Promise.all([loadPayrollEntries(period), loadPendingClockings(now, period)]);
 
   return (
     <ExportsView
-      initialSummary={{
-        totalHours,
-        totalAbsences,
-        totalEmployees: distinctUsers.size,
-      }}
+      month={month}
+      year={year}
+      summary={summarizePayroll(entries)}
+      pendingCount={pending.entries.length + pending.unclocked.length}
     />
   );
 }

@@ -1,10 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
 import { generatePayrollCsv } from "@/lib/export-utils";
-import { APP_TIMEZONE } from "@/lib/time-utils";
-import { startOfMonth, endOfMonth } from "date-fns";
-import { fromZonedTime } from "date-fns-tz";
+import { loadPayrollEntries, payrollPeriod } from "@/lib/payroll";
+import { APP_TIMEZONE, toAppTime } from "@/lib/time-utils";
 
 export async function GET(request: NextRequest) {
   try {
@@ -18,7 +16,7 @@ export async function GET(request: NextRequest) {
     }
 
     const searchParams = request.nextUrl.searchParams;
-    const now = new Date();
+    const now = toAppTime(new Date());
 
     const month = parseInt(searchParams.get("month") || `${now.getMonth() + 1}`, 10);
     const year = parseInt(searchParams.get("year") || `${now.getFullYear()}`, 10);
@@ -30,43 +28,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Calcul des bornes du mois dans Europe/Paris
-    const targetDate = new Date(year, month - 1, 1);
-    const startOfTargetMonth = startOfMonth(targetDate);
-    const endOfTargetMonth = endOfMonth(targetDate);
-
-    const utcStart = fromZonedTime(startOfTargetMonth, APP_TIMEZONE);
-    const utcEnd = fromZonedTime(endOfTargetMonth, APP_TIMEZONE);
-
-    const entries = await prisma.timeEntry.findMany({
-      where: {
-        clockInTime: {
-          gte: utcStart,
-          lte: utcEnd,
-        },
-      },
-      include: {
-        user: {
-          select: {
-            id: true,
-            matricule: true,
-            firstName: true,
-            lastName: true,
-          },
-        },
-        shift: {
-          select: {
-            id: true,
-            startTime: true,
-            endTime: true,
-          },
-        },
-      },
-      orderBy: {
-        clockInTime: "asc",
-      },
-    });
-
+    const entries = await loadPayrollEntries(payrollPeriod(year, month));
     const csvContent = generatePayrollCsv(entries, APP_TIMEZONE);
     const paddedMonth = month.toString().padStart(2, "0");
     const filename = `export-paie-${paddedMonth}-${year}.csv`;

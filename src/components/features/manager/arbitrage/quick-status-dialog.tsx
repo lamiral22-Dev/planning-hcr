@@ -6,7 +6,7 @@ import {
   recordOperationalStatus,
   recordMissedClockIn,
 } from "@/actions/time-actions";
-import type { QualificationStatus } from "@prisma/client";
+import { appDayKey, appInterval, formatAppTime } from "@/lib/time-utils";
 
 interface QuickStatusDialogProps {
   isOpen: boolean;
@@ -15,9 +15,10 @@ interface QuickStatusDialogProps {
   employeeName: string;
   plannedStartTime?: string | Date;
   plannedEndTime?: string | Date;
-  onSuccess: () => void;
+  onSuccess?: () => void;
 }
 
+type ZeroHourStatus = "ABSENT_INJUSTIFIE" | "MALADIE" | "VACANCES";
 type ModeType = "ZERO_HOUR" | "MISSED_CLOCK_IN";
 
 export function QuickStatusDialog({
@@ -31,17 +32,17 @@ export function QuickStatusDialog({
 }: QuickStatusDialogProps) {
   const [mode, setMode] = useState<ModeType>("ZERO_HOUR");
   const [selectedStatus, setSelectedStatus] =
-    useState<QualificationStatus>("ABSENT_INJUSTIFIE");
+    useState<ZeroHourStatus>("ABSENT_INJUSTIFIE");
   const [reason, setReason] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Initialisation des heures réelles avec les horaires du shift planifié
   const defaultStartStr = plannedStartTime
-    ? new Date(plannedStartTime).toTimeString().slice(0, 5)
+    ? formatAppTime(plannedStartTime)
     : "12:00";
   const defaultEndStr = plannedEndTime
-    ? new Date(plannedEndTime).toTimeString().slice(0, 5)
+    ? formatAppTime(plannedEndTime)
     : "15:00";
 
   const [actualStartTimeStr, setActualStartTimeStr] = useState(defaultStartStr);
@@ -61,15 +62,9 @@ export function QuickStatusDialog({
         return;
       }
 
-      // Reconstruire les Date effectives
-      const baseDate = plannedStartTime ? new Date(plannedStartTime) : new Date();
-      const baseDateStr = baseDate.toISOString().slice(0, 10);
-
-      const finalStart = new Date(`${baseDateStr}T${actualStartTimeStr}:00`);
-      let finalEnd = new Date(`${baseDateStr}T${actualEndTimeStr}:00`);
-      if (finalEnd <= finalStart) {
-        finalEnd = new Date(finalEnd.getTime() + 24 * 60 * 60 * 1000);
-      }
+      const { startTime: finalStart, endTime: finalEnd } = appInterval(
+        appDayKey(plannedStartTime ?? new Date()), actualStartTimeStr, actualEndTimeStr,
+      );
 
       const res = await recordMissedClockIn({
         shiftId,
@@ -80,7 +75,7 @@ export function QuickStatusDialog({
 
       if (res.success) {
         setIsSubmitting(false);
-        onSuccess();
+        onSuccess?.();
         onClose();
       } else {
         setError(res.error);
@@ -95,7 +90,7 @@ export function QuickStatusDialog({
 
       if (res.success) {
         setIsSubmitting(false);
-        onSuccess();
+        onSuccess?.();
         onClose();
       } else {
         setError(res.error);
@@ -140,7 +135,7 @@ export function QuickStatusDialog({
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            Absence / Imprévu (0h)
+            Absence (0 h)
           </button>
           <button
             type="button"
@@ -151,7 +146,7 @@ export function QuickStatusDialog({
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            🕒 Oubli de pointage (heures réelles)
+            Retard ou oubli de pointage
           </button>
         </div>
 
@@ -166,12 +161,11 @@ export function QuickStatusDialog({
                   { label: "Absent injustifié", value: "ABSENT_INJUSTIFIE" },
                   { label: "Maladie (0h)", value: "MALADIE" },
                   { label: "Vacances (0h)", value: "VACANCES" },
-                  { label: "Retard constaté", value: "RETARD" },
                 ].map((opt) => (
                   <button
                     type="button"
                     key={opt.value}
-                    onClick={() => setSelectedStatus(opt.value as QualificationStatus)}
+                    onClick={() => setSelectedStatus(opt.value as ZeroHourStatus)}
                     className={`p-2 rounded-lg text-xs font-semibold border transition-colors ${
                       selectedStatus === opt.value
                         ? "border-blue-600 bg-blue-50 text-blue-700"
@@ -186,7 +180,7 @@ export function QuickStatusDialog({
           ) : (
             <div className="space-y-3 bg-blue-50/50 p-3 rounded-xl border border-blue-100">
               <p className="text-xs text-blue-800">
-                Saisissez les heures réellement accomplies par le salarié. Les horaires prévus sont pré-remplis par défaut.
+                Saisissez les heures réellement travaillées : elles seront payées. Une arrivée tardive est qualifiée en retard automatiquement.
               </p>
               <div className="grid grid-cols-2 gap-3">
                 <div>

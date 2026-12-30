@@ -122,8 +122,8 @@ describe("demandes de congés", () => {
   });
 
   it("rejette côté serveur une demande de CP supérieure au solde acquis", async () => {
-    vi.mocked(prisma.user.findUniqueOrThrow).mockResolvedValue({ createdAt: new Date(), cpAdjustment: 0 } as any);
-    const result = await createLeaveRequest({ type: "CP", startDate: day(2), endDate: day(4) });
+    vi.mocked(prisma.user.findUniqueOrThrow).mockResolvedValue({ createdAt: new Date("2026-11-10T10:00:00Z"), cpAdjustment: 0 } as any);
+    const result = await createLeaveRequest({ type: "CP", startDate: "2026-11-17", endDate: "2026-11-19" });
     expect(result).toMatchObject({ success: false, error: "Solde de CP insuffisant : la prise de CP anticipés n'est pas autorisée." });
     expect(prisma.leaveRequest.create).not.toHaveBeenCalled();
   });

@@ -10,6 +10,7 @@ interface ArbitrageViewProps {
   discrepancies: DiscrepancyItem[];
   swaps: PendingSwapItem[];
   isLoading?: boolean;
+  refusals?: { id: string; employee: string; refused: string; restored: string | null; comment: string | null }[];
   leaves?: { id: string; type: string; dayPeriod?: string; employee: string; startDate: string; endDate: string; reason: string | null }[];
 }
 
@@ -18,6 +19,7 @@ export function ArbitrageView({
   swaps,
   isLoading = false,
   leaves = [],
+  refusals = [],
 }: ArbitrageViewProps) {
   const [activeTab, setActiveTab] = useState<"discrepancies" | "swaps">("discrepancies");
 
@@ -41,6 +43,21 @@ export function ArbitrageView({
         </p>
       </div>
       <LeaveArbitration leaves={leaves} />
+
+      {refusals.length > 0 && (
+        <section className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-4">
+          <h2 className="text-lg font-bold text-amber-950">Modifications refusées (14 derniers jours)</h2>
+          <ul className="space-y-1 text-sm text-amber-950">
+            {refusals.map((refusal) => (
+              <li key={refusal.id}>
+                <strong>{refusal.employee}</strong> a refusé {refusal.refused}.{" "}
+                {refusal.restored ? `Ancien horaire rétabli : ${refusal.restored}.` : "Le service est retiré du planning, à réaffecter."}
+                {refusal.comment && ` Commentaire : « ${refusal.comment} »`}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* Onglets Desktop */}
       <div className="flex border-b border-slate-200">
@@ -81,16 +98,10 @@ export function ArbitrageView({
       {activeTab === "discrepancies" ? (
         <ContradictoryTable
           items={discrepancies}
-          onRefresh={() => {
-            window.location.reload();
-          }}
         />
       ) : (
         <SwapArbitrationList
           swaps={swaps}
-          onSuccess={() => {
-            window.location.reload();
-          }}
         />
       )}
     </div>

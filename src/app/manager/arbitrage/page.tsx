@@ -1,35 +1,21 @@
 import React from "react";
 import { prisma } from "@/lib/prisma";
 import { ArbitrageView } from "@/components/features/manager/arbitrage/arbitrage-view";
-import { format } from "date-fns";
+import { subDays } from "date-fns";
+import { loadPendingClockings } from "@/lib/pending-clockings";
+import { formatAppDay, formatAppTime } from "@/lib/time-utils";
 
 export const dynamic = "force-dynamic";
 
 export default async function ManagerArbitragePage() {
-  // Pointages en anomalie ou sans pointage (imprévus)
-  const timeEntries = await prisma.timeEntry.findMany({
-    where: {
-      qualification: { not: "CONFORME" },
-    },
-    include: {
-      user: true,
-      shift: true,
-    },
-    orderBy: { clockInTime: "desc" },
-    take: 50,
-  });
+  const now = new Date();
+  const pending = await loadPendingClockings(now);
 
-  // Shifts terminés sans aucun timeEntry (non-pointés)
-  const shiftsWithoutEntry = await prisma.shift.findMany({
-    where: {
-      status: "PUBLIE",
-      endTime: { lte: new Date() },
-      timeEntries: { none: {} },
-    },
-    include: {
-      user: true,
-    },
-    take: 20,
+  // Refus récents : le manager doit savoir quel horaire est rétabli et quel service est à pourvoir.
+  const refusals = await prisma.auditLog.findMany({
+    where: { action: "DEROGATION_REFUSED", timestamp: { gte: subDays(now, 14) } },
+    include: { user: { select: { firstName: true, lastName: true } } },
+    orderBy: { timestamp: "desc" },
   });
 
   // Bourse d'échanges en attente de manager
@@ -51,21 +37,21 @@ export default async function ManagerArbitragePage() {
   });
 
   const discrepancies = [
-    ...timeEntries.map((te) => ({
+    ...pending.entries.map((te) => ({
       id: te.id,
       timeEntryId: te.id,
       shiftId: te.shiftId ?? "",
       employeeName: `${te.user.firstName} ${te.user.lastName}`,
       date: te.clockInTime.toISOString(),
-      plannedStart: te.shift?.startTime ? te.shift.startTime.toISOString() : te.clockInTime.toISOString(),
-      plannedEnd: te.shift?.endTime ? te.shift.endTime.toISOString() : te.clockInTime.toISOString(),
+      plannedStart: te.shift?.startTime.toISOString() ?? null,
+      plannedEnd: te.plannedEnd?.toISOString() ?? null,
       rawClockIn: te.clockInTime.toISOString(),
-      rawClockOut: te.rawClockOutTime ? te.rawClockOutTime.toISOString() : null,
-      roundedClockOut: te.roundedClockOutTime ? te.roundedClockOutTime.toISOString() : null,
+      rawClockOut: te.rawClockOutTime?.toISOString() ?? null,
+      roundedClockOut: te.roundedClockOutTime?.toISOString() ?? null,
       employeeReason: te.discrepancyReason,
       currentQualification: te.qualification,
     })),
-    ...shiftsWithoutEntry.map((s) => ({
+    ...pending.unclocked.map((s) => ({
       id: `unclocked-${s.id}`,
       shiftId: s.id,
       employeeName: `${s.user.firstName} ${s.user.lastName}`,
@@ -77,13 +63,13 @@ export default async function ManagerArbitragePage() {
       roundedClockOut: null,
       employeeReason: null,
     })),
-  ];
+  ].sort((a, b) => a.date.localeCompare(b.date));
 
   const formattedSwaps = pendingSwaps.map((sw) => ({
     id: sw.id,
     shiftId: sw.shiftId,
     shiftDate: sw.shift.startTime.toISOString(),
-    shiftTime: `${format(sw.shift.startTime, "HH:mm")} - ${format(sw.shift.endTime, "HH:mm")}`,
+    shiftTime: `${formatAppTime(sw.shift.startTime)} - ${formatAppTime(sw.shift.endTime)}`,
     requesterName: `${sw.requester.firstName} ${sw.requester.lastName}`,
     targetUserName: `${sw.targetUser.firstName} ${sw.targetUser.lastName}`,
     reason: sw.reason,
@@ -93,6 +79,18 @@ export default async function ManagerArbitragePage() {
     <ArbitrageView
       discrepancies={discrepancies}
       swaps={formattedSwaps}
+      refusals={refusals.map((log) => {
+        const refused = log.payloadOld as { startTime: string; endTime: string };
+        const outcome = log.payloadNew as { status: string; startTime: string; endTime: string; derogationComment: string | null };
+        return {
+          id: log.id,
+          employee: log.user ? `${log.user.firstName} ${log.user.lastName}` : "Salarié supprimé",
+          refused: `${formatAppDay(refused.startTime)}, ${formatAppTime(refused.startTime)} - ${formatAppTime(refused.endTime)}`,
+          restored: outcome.status === "PUBLIE"
+            ? `${formatAppDay(outcome.startTime)}, ${formatAppTime(outcome.startTime)} - ${formatAppTime(outcome.endTime)}` : null,
+          comment: outcome.derogationComment,
+        };
+      })}
       leaves={pendingLeaves.map((leave) => ({
         id: leave.id, type: leave.type, dayPeriod: leave.dayPeriod, employee: `${leave.user.firstName} ${leave.user.lastName}`,
         startDate: leave.startDate.toISOString().slice(0, 10),

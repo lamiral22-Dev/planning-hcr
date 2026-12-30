@@ -8,6 +8,7 @@ export interface DerogationModalProps {
   isOpen: boolean;
   onClose: () => void;
   onConfirm: (comment?: string) => void;
+  onRefuse: (comment?: string) => void;
   shiftInfo: {
     dateStr: string;
     timeRangeStr: string;
@@ -21,6 +22,7 @@ export function DerogationModal({
   isOpen,
   onClose,
   onConfirm,
+  onRefuse,
   shiftInfo,
   isLoading,
   leaveAction,
@@ -51,8 +53,7 @@ export function DerogationModal({
             {shiftInfo.dateStr} de {shiftInfo.timeRangeStr}
           </p>
           <p className="text-xs text-amber-700 mt-2">
-            Conformément aux règles HCR et au cahier des charges, votre accord
-            exprès est légalement requis pour intégrer cette modification tardive.
+            Vous pouvez refuser : votre ancien horaire sera rétabli ou, si ce service vient d&apos;être ajouté, il vous sera retiré.
           </p>
         </div>
 
@@ -89,11 +90,11 @@ export function DerogationModal({
         <div className="flex gap-2 pt-2">
           <Button
             variant="outline"
-            onClick={onClose}
+            onClick={() => onRefuse(comment.trim() || undefined)}
             disabled={isLoading}
             className="flex-1"
           >
-            Refuser / Fermer
+            Refuser la modification
           </Button>
           <Button
             variant="default"

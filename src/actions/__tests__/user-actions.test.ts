@@ -7,6 +7,7 @@ import {
 } from "../user-actions";
 import { prisma } from "@/lib/prisma";
 import * as auth from "@/lib/auth";
+import { verifyPassword } from "@/lib/password";
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -26,8 +27,8 @@ vi.mock("@/lib/prisma", () => ({
 describe("user-actions", () => {
   const mockManager = {
     id: "mgr-1",
-    email: "manager@resto.fr",
-    role: "MANAGER" as const,
+    email: "admin@resto.fr",
+    role: "SUPER_ADMIN" as const,
     firstName: "Alex",
     lastName: "Dupuis",
   };
@@ -97,6 +98,7 @@ describe("user-actions", () => {
         contractWeeklyHours: 35.0,
         cpAdjustment: 0,
         isActive: true,
+        password: "provisoire1",
       });
 
       expect(result.success).toBe(true);
@@ -124,6 +126,7 @@ describe("user-actions", () => {
         contractWeeklyHours: 35.0,
         cpAdjustment: 0,
         isActive: true,
+        password: "provisoire1",
       });
 
       expect(result.success).toBe(false);
@@ -147,12 +150,49 @@ describe("user-actions", () => {
         contractWeeklyHours: 35.0,
         cpAdjustment: 0,
         isActive: true,
+        password: "provisoire1",
       });
 
       expect(result.success).toBe(false);
       if (!result.success) {
         expect(result.code).toBe("EMAIL_ALREADY_EXISTS");
       }
+    });
+  });
+
+  describe("sécurité des comptes", () => {
+    const input = {
+      matricule: "SAL-003", firstName: "Lea", lastName: "Morin", email: "lea@resto.fr",
+      role: "SALARIE" as const, contractWeeklyHours: 20, cpAdjustment: 0, isActive: true, password: "provisoire1",
+    };
+
+    it("permet au salarié créé de se connecter avec le mot de passe saisi", async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
+      vi.mocked(prisma.user.create).mockResolvedValue(mockEmployee);
+      expect((await createUser(input)).success).toBe(true);
+      const { data } = vi.mocked(prisma.user.create).mock.calls[0][0];
+      expect(data.passwordHash).not.toContain("provisoire1");
+      expect(verifyPassword("provisoire1", data.passwordHash)).toBe(true);
+    });
+
+    it("exige un mot de passe d'au moins huit caractères", async () => {
+      expect((await createUser({ ...input, password: "court" })).success).toBe(false);
+      expect((await createUser({ ...input, password: undefined } as never)).success).toBe(false);
+      expect(prisma.user.create).not.toHaveBeenCalled();
+    });
+
+    it("réserve création, modification et désactivation aux administrateurs", async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValue(mockEmployee);
+      await createUser(input);
+      await updateUser({ id: "sal-1", firstName: "X" });
+      await toggleUserActiveStatus({ userId: "sal-1", isActive: false });
+      expect(vi.mocked(auth.requireUserWithRoles).mock.calls).toEqual([[["SUPER_ADMIN"]], [["SUPER_ADMIN"]], [["SUPER_ADMIN"]]]);
+    });
+
+    it("empêche un administrateur de retirer ses propres droits", async () => {
+      expect(await updateUser({ id: mockManager.id, role: "SALARIE" })).toMatchObject({ success: false, code: "CANNOT_DEMOTE_SELF" });
+      expect(await updateUser({ id: mockManager.id, isActive: false })).toMatchObject({ success: false, code: "CANNOT_DEMOTE_SELF" });
+      expect(prisma.user.update).not.toHaveBeenCalled();
     });
   });
 

@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { refreshViews } from "@/lib/refresh-views";
 import { conflictingLeaves } from "@/lib/leave-utils";
 import { getCurrentUser, requireUserWithRoles } from "@/lib/auth";
 import {
@@ -35,6 +36,7 @@ export async function requestShiftSwap(input: {
   reason?: string;
 }): Promise<ActionResult<ShiftSwap>> {
   try {
+    refreshViews();
     const user = await getCurrentUser();
     if (!user) {
       return { success: false, error: "UNAUTHORIZED", code: "UNAUTHORIZED" };
@@ -59,6 +61,9 @@ export async function requestShiftSwap(input: {
       if (shift.status !== "PUBLIE" || shift.leaveAction) {
         return { success: false as const, error: "Seul un shift au statut PUBLIE peut être proposé à l'échange", code: "INVALID_STATUS" };
       }
+      if (shift.startTime <= new Date()) {
+        return { success: false as const, error: "Ce service a déjà commencé : il ne peut plus être échangé", code: "SHIFT_STARTED" };
+      }
       const existingActiveSwap = await tx.shiftSwap.findFirst({
         where: {
           shiftId: validated.shiftId,
@@ -69,7 +74,7 @@ export async function requestShiftSwap(input: {
         return { success: false as const, error: "Une demande d'échange est déjà en cours pour ce créneau", code: "SWAP_ALREADY_IN_PROGRESS" };
       }
       const targetUser = await tx.user.findUnique({ where: { id: validated.targetUserId } });
-      if (!targetUser) {
+      if (!targetUser?.isActive) {
         return { success: false as const, error: "Le salarié repreneur ciblé est introuvable", code: "TARGET_USER_NOT_FOUND" };
       }
 
@@ -117,6 +122,7 @@ export async function respondToSwapRequest(input: {
   rejectedReason?: string;
 }): Promise<ActionResult<ShiftSwap>> {
   try {
+    refreshViews();
     const user = await getCurrentUser();
     if (!user) {
       return { success: false, error: "UNAUTHORIZED", code: "UNAUTHORIZED" };
@@ -146,6 +152,9 @@ export async function respondToSwapRequest(input: {
       }
       if (swap.status !== "EN_ATTENTE_EQUIPIER") {
         return { success: false as const, error: "La demande d'échange n'est plus en attente d'équipier", code: "INVALID_STATUS" };
+      }
+      if (validated.accepted && swap.shift.startTime <= new Date()) {
+        return { success: false as const, error: "Ce service a déjà commencé : l'échange n'est plus possible.", code: "SHIFT_STARTED" };
       }
       if (validated.accepted && (
         swap.shift.userId !== swap.requesterId ||
@@ -221,6 +230,7 @@ export async function arbitrateShiftSwap(input: {
   rejectedReason?: string;
 }): Promise<ActionResult<{ swap: ShiftSwap; shift: Shift }>> {
   try {
+    refreshViews();
     const manager = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
     const validated = ManagerSwapApprovalSchema.parse({
       swapId: input.swapId,
@@ -251,6 +261,9 @@ export async function arbitrateShiftSwap(input: {
       }
       if (swap.status !== "EN_ATTENTE_MANAGER") {
         return { success: false as const, error: "Le swap n'est pas en attente de validation managériale", code: "INVALID_STATUS" };
+      }
+      if (validated.approved && swap.shift.startTime <= new Date()) {
+        return { success: false as const, error: "Ce service a déjà commencé : l'échange n'est plus possible.", code: "SHIFT_STARTED" };
       }
       if (validated.approved && (
         swap.shift.leaveAction ||

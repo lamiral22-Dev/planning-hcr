@@ -31,7 +31,6 @@ export interface BoursesViewProps {
   myEligibleShifts: UserShiftOption[];
   colleagues: Colleague[];
   initialProposeShiftId?: string | null;
-  onRefresh?: () => void;
 }
 
 export function BoursesView({
@@ -40,7 +39,6 @@ export function BoursesView({
   myEligibleShifts,
   colleagues,
   initialProposeShiftId,
-  onRefresh,
 }: BoursesViewProps) {
   const [activeTab, setActiveTab] = useState<string>("received");
   const [isPending, startTransition] = useTransition();
@@ -58,7 +56,6 @@ export function BoursesView({
       if (res.success) {
         setFeedback({ type: "success", text: "Demande d'échange envoyée au collègue avec succès !" });
         setIsProposeModalOpen(false);
-        onRefresh?.();
       } else {
         setFeedback({ type: "error", text: res.error || "Erreur lors de l'envoi de la demande" });
       }
@@ -74,7 +71,6 @@ export function BoursesView({
           type: "success",
           text: "Échange accepté et validé légalement ! Transmis pour validation finale au Manager.",
         });
-        onRefresh?.();
       } else {
         setFeedback({
           type: "error",
@@ -97,7 +93,6 @@ export function BoursesView({
       if (res.success) {
         setFeedback({ type: "success", text: "Demande d'échange refusée." });
         setRejectingSwapId(null);
-        onRefresh?.();
       } else {
         setFeedback({ type: "error", text: res.error || "Erreur lors du refus" });
       }

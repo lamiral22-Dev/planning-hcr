@@ -1,178 +1,120 @@
 "use client";
 
-import React, { useState, useEffect, useTransition } from "react";
+import React, { useEffect, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { ClockOutDiscrepancyModal } from "./clock-out-discrepancy-modal";
 import { clockIn, clockOut } from "@/actions/time-actions";
 import { roundClockOutTime } from "@/lib/hcr-rules";
+import { appDayKey, formatAppDay, formatAppTime } from "@/lib/time-utils";
 
 export interface ClockWidgetProps {
-  activeTimeEntryId?: string | null;
-  activeClockInTime?: Date | null;
-  currentShift?: {
-    id: string;
-    startTime: Date;
-    endTime: Date;
-  } | null;
-  onEntryChange?: () => void;
+  /** Pointage en cours, avec la fin prévue au planning (null si aucun service n'était prévu). */
+  activeEntry?: { id: string; clockInTime: Date; plannedEnd: Date | null } | null;
+  /** Service que le prochain appui sur « Commencer » pointera. */
+  shiftToClock?: { startTime: Date; endTime: Date } | null;
+  /** Prise de poste restée sans fin : le manager doit la régulariser. */
+  forgottenClockIn?: Date | null;
 }
 
-export function ClockWidget({
-  activeTimeEntryId,
-  activeClockInTime,
-  currentShift,
-  onEntryChange,
-}: ClockWidgetProps) {
-  // Protection contre l'hydration mismatch SSR
-  const [isMounted, setIsMounted] = useState(false);
+/**
+ * Pointage. Le serveur décide seul du service concerné, de l'heure et de l'écart éventuel :
+ * ce composant ne fait qu'afficher et demander le motif quand le serveur l'exige.
+ */
+export function ClockWidget({ activeEntry, shiftToClock, forgottenClockIn }: ClockWidgetProps) {
+  // L'heure n'est connue qu'après le montage, pour ne pas différer du rendu serveur.
   const [currentTime, setCurrentTime] = useState<Date | null>(null);
-
   const [isPending, startTransition] = useTransition();
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [reasonAskedAt, setReasonAskedAt] = useState<Date | null>(null);
 
   useEffect(() => {
-    setIsMounted(true);
     setCurrentTime(new Date());
-    const interval = setInterval(() => {
-      setCurrentTime(new Date());
-    }, 1000);
+    const interval = setInterval(() => setCurrentTime(new Date()), 1000);
     return () => clearInterval(interval);
   }, []);
 
-  const formatHoursMinutes = (d: Date) =>
-    d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
-
-  const formatTimeSeconds = (d: Date) =>
-    d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-
-  const isWorking = Boolean(activeTimeEntryId);
-
-  // Prise de poste (aucun userId passé par le client)
   const handleClockIn = () => {
-    setErrorMsg(null);
-    setSuccessMsg(null);
+    setMessage(null);
     startTransition(async () => {
-      const res = await clockIn({ shiftId: currentShift?.id });
-      if (res.success) {
-        setSuccessMsg("Prise de poste enregistrée avec succès !");
-        onEntryChange?.();
-      } else {
-        setErrorMsg(res.error || "Échec lors de la prise de poste");
-      }
+      const result = await clockIn();
+      setMessage(result.success
+        ? { ok: true, text: "Début de service enregistré." }
+        : { ok: false, text: result.error });
     });
   };
 
-  // Fin de service
-  const handleClockOutClick = () => {
-    setErrorMsg(null);
-    setSuccessMsg(null);
-
-    // Vérifier si un motif d'écart est requis
-    const now = new Date();
-    if (currentShift) {
-      const scheduledEnd = new Date(currentShift.endTime);
-      const diffMinutes = Math.abs(now.getTime() - scheduledEnd.getTime()) / (1000 * 60);
-
-      // Si écart de plus de 10 min par rapport à la fin prévue -> ouverture modal
-      if (diffMinutes > 10) {
-        setIsModalOpen(true);
+  const handleClockOut = (discrepancyReason?: string) => {
+    if (!activeEntry) return;
+    setMessage(null);
+    startTransition(async () => {
+      const result = await clockOut({ timeEntryId: activeEntry.id, discrepancyReason });
+      if (!result.success && result.code === "REASON_REQUIRED") {
+        setReasonAskedAt(new Date());
         return;
       }
-    }
-
-    // Sortie directe sans modal d'écart
-    performClockOut();
-  };
-
-  const performClockOut = (discrepancyReason?: string) => {
-    if (!activeTimeEntryId) return;
-
-    startTransition(async () => {
-      const res = await clockOut({
-        timeEntryId: activeTimeEntryId,
-        discrepancyReason,
-      });
-
-      if (res.success) {
-        setSuccessMsg("Fin de service enregistrée avec succès !");
-        setIsModalOpen(false);
-        onEntryChange?.();
-      } else {
-        setErrorMsg(res.error || "Échec lors de la fin de service");
-      }
+      setReasonAskedAt(null);
+      setMessage(result.success
+        ? { ok: true, text: "Fin de service enregistrée." }
+        : { ok: false, text: result.error });
     });
   };
 
-  const now = currentTime || new Date();
-  const roundedNow = roundClockOutTime(now, 15, "nearest");
+  const startedToday = activeEntry && currentTime && appDayKey(activeEntry.clockInTime) === appDayKey(currentTime);
 
   return (
-    <div className="bg-white rounded-2xl p-5 border border-gray-200 shadow-sm flex flex-col gap-4">
-      {/* En-tête avec Horloge live protégée */}
+    <div className="bg-white rounded-2xl p-5 border border-gray-200 shadow-sm flex flex-col gap-4 print:hidden">
       <div className="flex items-center justify-between border-b border-gray-100 pb-3">
         <div className="flex items-center gap-2">
-          <span className="relative flex h-3 w-3">
-            <span
-              className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
-                isWorking ? "bg-emerald-400" : "bg-blue-400"
-              }`}
-            />
-            <span
-              className={`relative inline-flex rounded-full h-3 w-3 ${
-                isWorking ? "bg-emerald-500" : "bg-blue-600"
-              }`}
-            />
-          </span>
+          <span className={`h-3 w-3 rounded-full ${activeEntry ? "bg-emerald-500" : "bg-blue-600"}`} />
           <span className="text-xs font-bold uppercase tracking-wider text-gray-500">
-            {isWorking ? "Service en cours" : "Prêt à pointer"}
+            {activeEntry ? "Service en cours" : "Prêt à pointer"}
           </span>
         </div>
-
-        {/* Heure live isolée pour éviter le mismatch SSR */}
-        <div className="text-right">
-          <span className="text-xl font-mono font-bold text-gray-900" suppressHydrationWarning>
-            {isMounted && currentTime ? formatTimeSeconds(currentTime) : "--:--:--"}
-          </span>
-        </div>
+        <span className="text-xl font-mono font-bold text-gray-900">
+          {currentTime ? formatAppTime(currentTime) : "--:--"}
+        </span>
       </div>
 
-      {/* Informations de shift en cours */}
-      {currentShift && (
-        <div className="bg-gray-50 rounded-xl p-3 text-xs text-gray-600 flex justify-between items-center">
-          <span>Créneau prévu :</span>
-          <span className="font-semibold text-gray-900">
-            {formatHoursMinutes(new Date(currentShift.startTime))} -{" "}
-            {formatHoursMinutes(new Date(currentShift.endTime))}
-          </span>
-        </div>
-      )}
-
-      {/* État en service */}
-      {isWorking && activeClockInTime && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs text-emerald-900 flex justify-between items-center">
-          <span>Prise de poste enregistrée à :</span>
-          <span className="font-bold">
-            {formatHoursMinutes(new Date(activeClockInTime))}
-          </span>
-        </div>
-      )}
-
-      {/* Messages de retour */}
-      {errorMsg && (
-        <p className="text-xs text-rose-600 font-semibold bg-rose-50 p-2.5 rounded-lg border border-rose-200">
-          ⚠️ {errorMsg}
-        </p>
-      )}
-      {successMsg && (
-        <p className="text-xs text-emerald-700 font-semibold bg-emerald-50 p-2.5 rounded-lg border border-emerald-200">
-          ✓ {successMsg}
+      {forgottenClockIn && (
+        <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          Fin de service oubliée le {formatAppDay(forgottenClockIn)} (début à {formatAppTime(forgottenClockIn)}).
+          Votre manager va la régulariser.
         </p>
       )}
 
-      {/* Gros boutons tactiles adaptés au mobile (h-16) */}
-      {!isWorking ? (
+      {activeEntry ? (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
+          Commencé {startedToday ? "" : `${formatAppDay(activeEntry.clockInTime)} `}à{" "}
+          <strong>{formatAppTime(activeEntry.clockInTime)}</strong>
+          {activeEntry.plannedEnd
+            ? <> · fin prévue à <strong>{formatAppTime(activeEntry.plannedEnd)}</strong></>
+            : " · service non prévu au planning"}
+        </div>
+      ) : (
+        <div className="rounded-xl bg-gray-50 p-3 text-sm text-gray-700">
+          {shiftToClock
+            ? <>Service prévu : <strong>{formatAppTime(shiftToClock.startTime)} - {formatAppTime(shiftToClock.endTime)}</strong></>
+            : "Aucun service à pointer maintenant. Si vous travaillez quand même, pointez : votre manager validera ces heures."}
+        </div>
+      )}
+
+      {message && (
+        <p role="status" className={`rounded-lg border p-2.5 text-sm font-semibold ${message.ok ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-rose-200 bg-rose-50 text-rose-700"}`}>
+          {message.text}
+        </p>
+      )}
+
+      {activeEntry ? (
+        <Button
+          size="xl"
+          variant="danger"
+          onClick={() => handleClockOut()}
+          disabled={isPending}
+          className="bg-rose-600 hover:bg-rose-700 text-white shadow-md active:bg-rose-800"
+        >
+          {isPending ? "Enregistrement..." : "Terminer mon service"}
+        </Button>
+      ) : (
         <Button
           size="xl"
           variant="success"
@@ -180,30 +122,22 @@ export function ClockWidget({
           disabled={isPending}
           className="bg-emerald-600 hover:bg-emerald-700 text-white shadow-md active:bg-emerald-800"
         >
-          {isPending ? "Pointage en cours..." : "🟢 PRISE DE POSTE (Clock In)"}
-        </Button>
-      ) : (
-        <Button
-          size="xl"
-          variant="danger"
-          onClick={handleClockOutClick}
-          disabled={isPending}
-          className="bg-rose-600 hover:bg-rose-700 text-white shadow-md active:bg-rose-800"
-        >
-          {isPending ? "Pointage en cours..." : "🔴 FIN DE SERVICE (Clock Out)"}
+          {isPending ? "Enregistrement..." : shiftToClock ? "Commencer mon service" : "Commencer hors planning"}
         </Button>
       )}
 
-      {/* Dialogue obligatoire de motif d'écart */}
-      <ClockOutDiscrepancyModal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        onConfirm={(reason) => performClockOut(reason)}
-        rawTime={now}
-        roundedTime={roundedNow}
-        scheduledEndTime={currentShift ? new Date(currentShift.endTime) : undefined}
-        isLoading={isPending}
-      />
+      {reasonAskedAt && activeEntry && (
+        <ClockOutDiscrepancyModal
+          isOpen
+          onClose={() => setReasonAskedAt(null)}
+          onConfirm={handleClockOut}
+          startTime={activeEntry.clockInTime}
+          rawTime={reasonAskedAt}
+          roundedTime={roundClockOutTime(reasonAskedAt)}
+          scheduledEndTime={activeEntry.plannedEnd ?? undefined}
+          isLoading={isPending}
+        />
+      )}
     </div>
   );
 }

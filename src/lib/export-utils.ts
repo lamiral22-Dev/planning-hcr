@@ -72,7 +72,8 @@ export function buildPayrollRow(
     entry.rawClockOutTime ??
     entry.clockInTime;
   const zonedEndTime = toZonedTime(effectiveEndTime, timeZone);
-  const heureFinStr = format(zonedEndTime, "HH:mm");
+  // Fin de service jamais pointée ni régularisée : la case reste vide au lieu de répéter l'heure de début.
+  const heureFinStr = entry.correctedClockOutTime || entry.rawClockOutTime ? format(zonedEndTime, "HH:mm") : "";
 
   // Calcul du total des heures
   let totalHoursStr = "0.00";

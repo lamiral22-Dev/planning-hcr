@@ -112,6 +112,25 @@ describe("restaurant-planning-actions", () => {
     }));
   });
 
+  it("garde en brouillon une affectation tardive tant que la semaine n'est pas publiée", async () => {
+    const date = format(addDays(toAppTime(new Date()), 2), "yyyy-MM-dd");
+    vi.mocked(prisma.shift.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.shift.create).mockResolvedValue({ id: "new" } as any);
+    expect(await assignRestaurantSlot({ slotId: "slot-1", userId: "employee-1", date })).toMatchObject({ success: true });
+    expect(prisma.shift.create).toHaveBeenCalledWith({ data: expect.objectContaining({ status: "BROUILLON", leaveAction: null }) });
+  });
+
+  it("réaffecte un brouillon sans demander l'accord de la personne pressentie", async () => {
+    const day = format(addDays(toAppTime(new Date()), 2), "yyyy-MM-dd");
+    const draft = { id: "s", slotId: "slot-1", userId: "autre", status: "BROUILLON", planningVersion: 1,
+      startTime: new Date(`${day}T08:00:00Z`), endTime: new Date(`${day}T11:00:00Z`) };
+    vi.mocked(prisma.shift.findMany).mockResolvedValueOnce([draft] as any).mockResolvedValueOnce([]);
+    vi.mocked(prisma.shift.update).mockResolvedValue({ ...draft, userId: "employee-1" } as any);
+    expect(await assignRestaurantSlot({ slotId: "slot-1", userId: "employee-1", date: day })).toMatchObject({ success: true });
+    expect(prisma.shiftReplacementRequest.create).not.toHaveBeenCalled();
+    expect(prisma.shift.update).toHaveBeenCalledOnce();
+  });
+
   it("bloque une affectation sur congé sans arbitrage explicite", async () => {
       const date = format(addDays(toAppTime(new Date()), 2), "yyyy-MM-dd");
       vi.mocked(prisma.leaveRequest.findMany).mockResolvedValueOnce([{ id: "leave-1", startDate: new Date(`${date}T00:00:00Z`), endDate: new Date(`${date}T00:00:00Z`), dayPeriod: "JOURNEE_COMPLETE" }] as any);
@@ -129,7 +148,7 @@ describe("restaurant-planning-actions", () => {
       vi.mocked(prisma.shift.create).mockResolvedValue({ id: "shift-1" } as any);
       expect(await assignRestaurantSlot({ slotId: "slot-1", userId: "employee-1", date, forceOverrideLeave: true })).toMatchObject({ success: true });
       expect(prisma.shift.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
-        status: "EN_ATTENTE_DEROGATION", leaveAction: "OVERRIDE", leaveRequestId: "leave-1",
+        status: "BROUILLON", leaveAction: "OVERRIDE", leaveRequestId: "leave-1",
       }) }));
   });
 

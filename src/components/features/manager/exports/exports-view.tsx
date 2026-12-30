@@ -1,37 +1,25 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { AlertBanner } from "@/components/ui/alert-banner";
 import { PayrollPeriodSelector } from "./payroll-period-selector";
 import { PayrollSummaryCard } from "./payroll-summary-card";
 import { Button } from "@/components/ui/button";
 
 interface ExportsViewProps {
-  initialSummary?: {
-    totalHours: number;
-    totalAbsences: number;
-    totalEmployees: number;
-  };
+  month: number;
+  year: number;
+  summary: { totalHours: number; totalAbsences: number; totalEmployees: number };
+  /** Pointages du mois encore à arbitrer : l'export serait incomplet. */
+  pendingCount: number;
 }
 
-export function ExportsView({ initialSummary }: ExportsViewProps) {
-  const now = new Date();
-  const [month, setMonth] = useState(now.getMonth() + 1);
-  const [year, setYear] = useState(now.getFullYear());
-
-  const handleSetCurrentMonth = () => {
-    const today = new Date();
-    setMonth(today.getMonth() + 1);
-    setYear(today.getFullYear());
-  };
-
-  const handleSetPreviousMonth = () => {
-    if (month === 1) {
-      setMonth(12);
-      setYear((y) => y - 1);
-    } else {
-      setMonth((m) => m - 1);
-    }
-  };
+export function ExportsView({ month, year, summary, pendingCount }: ExportsViewProps) {
+  const router = useRouter();
+  const goTo = (nextMonth: number, nextYear: number) =>
+    router.push(`/manager/paie?month=${nextMonth}&year=${nextYear}`);
 
   const downloadUrl = `/api/manager/export-paie?month=${month}&year=${year}`;
 
@@ -49,19 +37,26 @@ export function ExportsView({ initialSummary }: ExportsViewProps) {
       <PayrollPeriodSelector
         month={month}
         year={year}
-        onChangeMonth={setMonth}
-        onChangeYear={setYear}
-        onSetCurrentMonth={handleSetCurrentMonth}
-        onSetPreviousMonth={handleSetPreviousMonth}
+        onChangeMonth={(value) => goTo(value, year)}
+        onChangeYear={(value) => goTo(month, value)}
+        onSetCurrentMonth={() => router.push("/manager/paie")}
+        onSetPreviousMonth={() => (month === 1 ? goTo(12, year - 1) : goTo(month - 1, year))}
       />
 
       <PayrollSummaryCard
         month={month}
         year={year}
-        totalHours={initialSummary?.totalHours ?? 0}
-        totalAbsences={initialSummary?.totalAbsences ?? 0}
-        totalEmployees={initialSummary?.totalEmployees ?? 0}
+        totalHours={summary.totalHours}
+        totalAbsences={summary.totalAbsences}
+        totalEmployees={summary.totalEmployees}
       />
+
+      {pendingCount > 0 && (
+        <AlertBanner variant="warning" title="Export incomplet">
+          {pendingCount} pointage{pendingCount > 1 ? "s" : ""} de ce mois {pendingCount > 1 ? "restent" : "reste"} à arbitrer.{" "}
+          <Link href="/manager/arbitrage" className="font-semibold underline">Les traiter avant d&apos;exporter</Link>
+        </AlertBanner>
+      )}
 
       <div className="bg-white rounded-xl border border-slate-200 p-6 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm">
         <div>

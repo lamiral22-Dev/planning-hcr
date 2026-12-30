@@ -12,15 +12,12 @@ export function hashPassword(password: string): string {
 
 /**
  * Vérifie si le mot de passe fourni correspond au hash stocké.
- * Gère également les hash de legacy/démo si nécessaire en comparaison sécurisée.
+ * Toute valeur qui n'est pas au format "salt:derivedKey" est refusée : aucun mot de passe en clair n'est accepté.
  */
 export function verifyPassword(password: string, storedHash: string): boolean {
   try {
-    if (!storedHash.includes(":")) {
-      // Cas de hash brut ou démo
-      return storedHash === password;
-    }
     const [salt, key] = storedHash.split(":");
+    if (!salt || !key) return false;
     const keyBuffer = Buffer.from(key, "hex");
     const derivedKeyBuffer = scryptSync(password, salt, 64);
     return timingSafeEqual(keyBuffer, derivedKeyBuffer);

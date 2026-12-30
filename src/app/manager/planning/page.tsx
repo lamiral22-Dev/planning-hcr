@@ -81,7 +81,7 @@ export default async function ManagerPlanningPage({ searchParams }: { searchPara
         endTime: shift.endTime.toISOString(),
         status: shift.status,
         isLateModification: shift.isLateModification,
-        derogationAcceptedAt: shift.derogationAcceptedAt?.toISOString() ?? null,
+        acknowledgedAt: shift.acknowledgedAt?.toISOString() ?? null,
         pendingReplacements: shift.replacementRequests.map((request) => ({
           id: request.id,
           proposedUserName: `${request.proposedUser.firstName} ${request.proposedUser.lastName}`,

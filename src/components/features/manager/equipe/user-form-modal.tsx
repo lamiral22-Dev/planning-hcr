@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { CreateUserSchema, UpdateUserSchema, type CreateUserInput } from "@/schemas/validations";
+import { CreateUserSchema, UpdateUserSchema } from "@/schemas/validations";
 import { createUser, updateUser, type UserListItem } from "@/actions/user-actions";
 import type { Role } from "@prisma/client";
 
@@ -103,7 +103,7 @@ export function UserFormModal({
         setServerError(res.error);
       }
     } else {
-      const payload: CreateUserInput = {
+      const payload = {
         matricule,
         firstName,
         lastName,
@@ -112,7 +112,7 @@ export function UserFormModal({
         contractWeeklyHours: Number(contractWeeklyHours),
         cpAdjustment: Number(cpAdjustment),
         isActive,
-        password: password.trim() ? password : undefined,
+        password,
       };
 
       const parseResult = CreateUserSchema.safeParse(payload);
@@ -281,13 +281,13 @@ export function UserFormModal({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {isEditing ? "Nouveau mot de passe (optionnel)" : "Mot de passe (optionnel)"}
+                {isEditing ? "Nouveau mot de passe (optionnel)" : "Mot de passe provisoire *"}
               </label>
               <input
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder={isEditing ? "Laisser vide pour conserver" : "6 car. min"}
+                placeholder={isEditing ? "Laisser vide pour conserver" : "8 caractères minimum"}
                 className="w-full px-3 py-2 border rounded-md text-sm border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
               {errors.password && (

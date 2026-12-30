@@ -4,6 +4,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { BoursesView } from "../bourses/bourses-view";
 import * as swapActions from "@/actions/swap-actions";
 
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/actions/swap-actions", () => ({
   requestShiftSwap: vi.fn(),
   respondToSwapRequest: vi.fn(),

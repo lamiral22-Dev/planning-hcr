@@ -1,3 +1,8 @@
+import { vi } from "vitest";
+
+// Hors de Next.js, revalidatePath n'a pas de contexte de rendu.
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+
 const storage = new Map<string, string>();
 
 const localStorageMock: Storage = {

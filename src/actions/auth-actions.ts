@@ -1,12 +1,11 @@
 "use server";
 
-import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import { isDemoModeEnabled } from "@/lib/demo-mode";
-import { verifyPassword } from "@/lib/password";
-import { CredentialsSchema, EmailSchema } from "@/schemas/validations";
-import { signSessionUserId } from "@/lib/auth";
+import { hashPassword, verifyPassword } from "@/lib/password";
+import { ChangePasswordSchema, CredentialsSchema, EmailSchema } from "@/schemas/validations";
+import { closeSession, getCurrentUser, openSession } from "@/lib/auth";
 
 export async function quickLoginByEmail(email: string) {
   if (!isDemoModeEnabled()) {
@@ -22,13 +21,7 @@ export async function quickLoginByEmail(email: string) {
     throw new Error(`Utilisateur ${email} introuvable ou inactif.`);
   }
 
-  const cookieStore = await cookies();
-  cookieStore.set("session_user_id", signSessionUserId(user.id), {
-    path: "/",
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-  });
+  await openSession(user);
 
   if (user.role === "MANAGER" || user.role === "SUPER_ADMIN") {
     redirect("/manager/planning");
@@ -76,13 +69,7 @@ export async function loginWithCredentials(
     };
   }
 
-  const cookieStore = await cookies();
-  cookieStore.set("session_user_id", signSessionUserId(user.id), {
-    path: "/",
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-  });
+  await openSession(user);
 
   const redirectTo =
     user.role === "MANAGER" || user.role === "SUPER_ADMIN"
@@ -96,7 +83,35 @@ export async function loginWithCredentials(
 }
 
 export async function logout() {
-  const cookieStore = await cookies();
-  cookieStore.delete("session_user_id");
+  await closeSession();
   redirect("/login");
+}
+
+/**
+ * Changement de son propre mot de passe. Toutes les autres sessions ouvertes sont fermées.
+ */
+export async function changeOwnPassword(input: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<{ success: boolean; error?: string }> {
+  const sessionUser = await getCurrentUser();
+  if (!sessionUser) return { success: false, error: "Votre session a expiré. Reconnectez-vous." };
+
+  const validation = ChangePasswordSchema.safeParse(input);
+  if (!validation.success) return { success: false, error: validation.error.issues[0].message };
+
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: sessionUser.id } });
+  if (!verifyPassword(validation.data.currentPassword, user.passwordHash)) {
+    return { success: false, error: "Le mot de passe actuel est incorrect." };
+  }
+
+  const passwordHash = hashPassword(validation.data.newPassword);
+  await prisma.$transaction([
+    prisma.user.update({ where: { id: user.id }, data: { passwordHash } }),
+    prisma.auditLog.create({
+      data: { action: "PASSWORD_CHANGED", tableName: "User", recordId: user.id, userId: user.id },
+    }),
+  ]);
+  await openSession({ id: user.id, passwordHash });
+  return { success: true };
 }

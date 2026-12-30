@@ -45,7 +45,7 @@ export interface RestaurantShift {
   endTime: string;
   status: string;
   isLateModification: boolean;
-  derogationAcceptedAt: string | null;
+  acknowledgedAt: string | null;
   pendingReplacements: { id: string; proposedUserName: string }[];
 }
 
@@ -66,6 +66,15 @@ interface Props {
 
 function dateKey(date: Date) {
   return format(date, "yyyy-MM-dd");
+}
+
+/** État du service du point de vue du manager : communiqué ? accepté ? signé ? */
+function ShiftStatusLabel({ shift }: { shift: RestaurantShift }) {
+  const [label, className] = shift.status === "BROUILLON" ? ["Brouillon", "bg-slate-200 text-slate-800"]
+    : shift.status === "EN_ATTENTE_DEROGATION" ? ["Accord attendu", "bg-amber-100 text-amber-900"]
+      : shift.acknowledgedAt ? ["Signé", "bg-emerald-100 text-emerald-900"]
+        : ["Publié, non signé", "bg-blue-100 text-blue-900"];
+  return <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${className}`}>{label}</span>;
 }
 
 function CellAlert({ label }: { label: string }) {
@@ -124,6 +133,17 @@ export function PlanningRestaurantView({ weekStart, employees, slots, shifts, cl
     return result;
   }, [center, employees, shiftsByEmployee]);
 
+  const weekEnd = dateKey(addDays(center, 6));
+  const weekShifts = shifts.filter((shift) => {
+    const day = dateKey(toAppTime(new Date(shift.startTime)));
+    return day >= weekStart && day <= weekEnd;
+  });
+  const draftCount = weekShifts.filter((shift) => shift.status === "BROUILLON").length;
+  const waitingCount = weekShifts.filter((shift) => shift.status === "EN_ATTENTE_DEROGATION").length;
+  const unsignedNames = [...new Set(weekShifts
+    .filter((shift) => shift.status === "PUBLIE" && !shift.acknowledgedAt && new Date(shift.endTime) > new Date())
+    .map((shift) => employeeById.get(shift.userId)?.name ?? "Salarié inactif"))];
+
   const navigateWeek = (week: Date) => {
     router.push(`/manager/planning?week=${dateKey(week)}`);
   };
@@ -131,7 +151,6 @@ export function PlanningRestaurantView({ weekStart, employees, slots, shifts, cl
   const refresh = (message?: string) => {
     if (message) setFeedback(message);
     setSelectedEmployee(null);
-    router.refresh();
   };
 
   const assign = (slot: RestaurantSlot, day: Date, employeeId: string, forceOverrideLeave = false) => {
@@ -151,7 +170,6 @@ export function PlanningRestaurantView({ weekStart, employees, slots, shifts, cl
       else setFeedback("Affectation enregistrée.");
       if (result.success) setLeaveConflict(null);
       setSelectedEmployee(null);
-      router.refresh();
     });
   };
 
@@ -159,7 +177,6 @@ export function PlanningRestaurantView({ weekStart, employees, slots, shifts, cl
     startTransition(async () => {
       const result = await toggleRestaurantClosure(slot.id, dateKey(day));
       setFeedback(result.success ? (result.data.closed ? "Case fermée." : "Case rouverte.") : result.error);
-      router.refresh();
     });
   };
 
@@ -172,7 +189,6 @@ export function PlanningRestaurantView({ weekStart, employees, slots, shifts, cl
           "publishedCount" in result.data && "derogationCount" in result.data) {
         setFeedback(`Semaine publiée : ${result.data.publishedCount} shift(s), ${result.data.derogationCount} accord(s) requis.`);
       } else setFeedback(result.success ? "Semaine publiée." : result.error);
-      router.refresh();
     });
   };
 
@@ -201,7 +217,6 @@ export function PlanningRestaurantView({ weekStart, employees, slots, shifts, cl
         ? `Duplication terminée : ${result.data.createdCount} affectation(s) créée(s), ${result.data.skippedCount} ignorée(s).`
         : result.error);
       if (result.success) setDuplicateOpen(false);
-      router.refresh();
     });
   };
 
@@ -252,6 +267,12 @@ export function PlanningRestaurantView({ weekStart, employees, slots, shifts, cl
       </header>
 
       {feedback && <div role="status" className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm text-slate-700">{feedback}</div>}
+      {weekShifts.length > 0 && (
+        <p className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm text-slate-700">
+          Cette semaine : {draftCount} brouillon{draftCount > 1 ? "s" : ""} à publier · {waitingCount} accord{waitingCount > 1 ? "s" : ""} attendu{waitingCount > 1 ? "s" : ""} ·{" "}
+          {unsignedNames.length ? <>planning non signé par <strong>{unsignedNames.join(", ")}</strong></> : "aucune signature manquante"}
+        </p>
+      )}
       {employees.length === 0 && <div className="rounded-lg border bg-white p-6 text-slate-600">Aucun salarié actif à affecter.</div>}
       {slots.length === 0 && <div className="rounded-lg border border-dashed bg-white p-6 text-slate-600">Aucune ligne de créneau configurée. Utilisez « + Ajouter une ligne de créneau » pour commencer.</div>}
 
@@ -353,7 +374,8 @@ export function PlanningRestaurantView({ weekStart, employees, slots, shifts, cl
                               <span className="font-bold text-slate-900">{employee?.name ?? "Salarié inactif"}</span>
                               <span className="text-[10px] text-slate-500">{format(toAppTime(new Date(assigned.startTime)), "HH:mm")}–{format(toAppTime(new Date(assigned.endTime)), "HH:mm")}</span>
                               <span className="flex flex-wrap justify-center gap-1">
-                                {((assigned.isLateModification && !assigned.derogationAcceptedAt) || assigned.pendingReplacements.length > 0) && <CellAlert label={`Dérog. J < 8${assigned.pendingReplacements.length ? " · accord salarié requis" : ""}`} />}
+                                <ShiftStatusLabel shift={assigned} />
+                                {assigned.pendingReplacements.length > 0 && <CellAlert label="Remplacement : accord attendu" />}
                                 {dailyRestViolation && <CellAlert label="Repos < 11h" />}
                                 {weeklyHours > HCR_RULES.MAX_WEEKLY_HOURS && <CellAlert label="> 48h/sem" />}
                               </span>

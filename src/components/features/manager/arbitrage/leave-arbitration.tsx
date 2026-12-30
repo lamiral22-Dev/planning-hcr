@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { format } from "date-fns";
 import { toAppTime } from "@/lib/time-utils";
 import { reviewLeaveRequest } from "@/actions/leave-actions";
@@ -17,7 +16,6 @@ function leaveTypeLabel(type: string) {
 }
 
 export function LeaveArbitration({ leaves }: { leaves: Leave[] }) {
-  const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [comments, setComments] = useState<Record<string, string>>({});
   const [conflict, setConflict] = useState<{ leave: Leave; shifts: Conflict[] } | null>(null);
@@ -33,7 +31,6 @@ export function LeaveArbitration({ leaves }: { leaves: Leave[] }) {
       } else {
         setConflict(null);
         setFeedback(approved ? "Demande validée." : "Demande refusée.");
-        router.refresh();
       }
     });
   };

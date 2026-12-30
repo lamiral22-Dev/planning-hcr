@@ -1,7 +1,9 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { refreshViews } from "@/lib/refresh-views";
 import { requireUserWithRoles } from "@/lib/auth";
+import { hashPassword } from "@/lib/password";
 import {
   CreateUserSchema,
   UpdateUserSchema,
@@ -91,11 +93,12 @@ export async function getUsers(filter?: {
 
 /**
  * Crée un nouveau collaborateur avec contrôle d'unicité et traçabilité AuditLog.
- * RBAC : MANAGER ou SUPER_ADMIN.
+ * RBAC : SUPER_ADMIN uniquement.
  */
 export async function createUser(input: CreateUserInput): Promise<ActionResult<UserListItem>> {
   try {
-    const actor = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
+    refreshViews();
+    const actor = await requireUserWithRoles(["SUPER_ADMIN"]);
     const validated = CreateUserSchema.parse(input);
 
     // Vérifier l'unicité du matricule
@@ -122,9 +125,7 @@ export async function createUser(input: CreateUserInput): Promise<ActionResult<U
       };
     }
 
-    const passwordHash = validated.password && validated.password.length >= 6
-      ? `hash_${validated.password}`
-      : `hash_default_${validated.matricule}`;
+    const passwordHash = hashPassword(validated.password);
 
     const timestamp = new Date();
 
@@ -179,12 +180,22 @@ export async function createUser(input: CreateUserInput): Promise<ActionResult<U
 
 /**
  * Met à jour un collaborateur existant avec traçabilité AuditLog.
- * RBAC : MANAGER ou SUPER_ADMIN.
+ * RBAC : SUPER_ADMIN uniquement.
  */
 export async function updateUser(input: UpdateUserInput): Promise<ActionResult<UserListItem>> {
   try {
-    const actor = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
+    refreshViews();
+    const actor = await requireUserWithRoles(["SUPER_ADMIN"]);
     const validated = UpdateUserSchema.parse(input);
+
+    // L'établissement doit toujours garder un administrateur : nul ne retire ses propres droits.
+    if (validated.id === actor.id && (validated.isActive === false || (validated.role && validated.role !== "SUPER_ADMIN"))) {
+      return {
+        success: false,
+        error: "Action impossible : vous ne pouvez pas retirer vos propres droits d'administrateur.",
+        code: "CANNOT_DEMOTE_SELF",
+      };
+    }
 
     const currentUser = await prisma.user.findUnique({
       where: { id: validated.id },
@@ -235,9 +246,7 @@ export async function updateUser(input: UpdateUserInput): Promise<ActionResult<U
     if (validated.isActive !== undefined) {
       updateData.isActive = validated.isActive;
     }
-    if (validated.password && validated.password.trim().length >= 6) {
-      updateData.passwordHash = `hash_${validated.password}`;
-    }
+    if (validated.password) updateData.passwordHash = hashPassword(validated.password);
 
     const timestamp = new Date();
 
@@ -293,21 +302,22 @@ export async function updateUser(input: UpdateUserInput): Promise<ActionResult<U
 
 /**
  * Active ou archive logiquement un collaborateur.
- * Garde-fou anti-auto-désactivation : le manager connecté ne peut pas désactiver son propre compte.
- * RBAC : MANAGER ou SUPER_ADMIN.
+ * Garde-fou anti-auto-désactivation : l'administrateur connecté ne peut pas désactiver son propre compte.
+ * RBAC : SUPER_ADMIN uniquement.
  */
 export async function toggleUserActiveStatus(
   input: ToggleUserStatusInput
 ): Promise<ActionResult<UserListItem>> {
   try {
-    const actor = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
+    refreshViews();
+    const actor = await requireUserWithRoles(["SUPER_ADMIN"]);
     const validated = ToggleUserStatusSchema.parse(input);
 
     // Garde-fou anti-auto-désactivation
     if (!validated.isActive && actor.id === validated.userId) {
       return {
         success: false,
-        error: "Action impossible : vous ne pouvez pas désactiver votre propre compte manager.",
+        error: "Action impossible : vous ne pouvez pas désactiver votre propre compte.",
         code: "CANNOT_DEACTIVATE_SELF",
       };
     }

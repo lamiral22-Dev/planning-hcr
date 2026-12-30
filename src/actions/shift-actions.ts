@@ -1,11 +1,13 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { refreshViews } from "@/lib/refresh-views";
 import { requireUserWithRoles, getCurrentUser } from "@/lib/auth";
 import {
   ShiftSchema,
-  AcknowledgeShiftSchema,
+  AcknowledgePlanningSchema,
   DerogationAgreementSchema,
+  DerogationRefusalSchema,
   IdSchema,
   DateRangeSchema,
   ActionDateSchema,
@@ -18,6 +20,7 @@ import {
   validateWeeklyRestDays,
   validateMaxConsecutiveWorkedDays,
   checkNoticePeriod,
+  HCR_RULES,
 } from "@/lib/hcr-rules";
 import { Prisma, type Shift } from "@prisma/client";
 import { addDays, format } from "date-fns";
@@ -28,6 +31,11 @@ function dailyViolation(reason?: "overlap" | "amplitude" | "rest") {
   if (reason === "overlap") return { error: "Le créneau chevauche un shift déjà existant du salarié.", code: "SHIFT_OVERLAP" };
   if (reason === "amplitude") return { error: "Dépassement de l'amplitude journalière maximale de 13h.", code: "DAILY_AMPLITUDE_VIOLATION" };
   return { error: "Non-respect du repos quotidien légal (11h consécutives obligatoires).", code: "DAILY_REST_VIOLATION" };
+}
+
+async function noticeDelayDays(tx: Prisma.TransactionClient): Promise<number> {
+  const settings = await tx.companySettings.findUnique({ where: { id: "default" } });
+  return settings?.noticeDelayDays ?? HCR_RULES.DEFAULT_NOTICE_PERIOD_DAYS;
 }
 
 export type ActionResult<T = unknown> =
@@ -45,6 +53,7 @@ export type ActionResult<T = unknown> =
  */
 export async function createShift(input: ShiftInput): Promise<ActionResult<Shift>> {
   try {
+    refreshViews();
     const actor = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
     const validated = ShiftSchema.parse(input);
 
@@ -162,6 +171,7 @@ export async function createShift(input: ShiftInput): Promise<ActionResult<Shift
  */
 export async function applyMasterTemplate(startDate: Date): Promise<ActionResult> {
   try {
+    refreshViews();
     const actor = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
 
     startDate = ActionDateSchema.parse(startDate);
@@ -298,6 +308,7 @@ export async function publishQuinzaine(
   endDate: Date
 ): Promise<ActionResult> {
   try {
+    refreshViews();
     const actor = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
 
     if (!DateRangeSchema.safeParse({ startDate, endDate }).success) {
@@ -311,6 +322,7 @@ export async function publishQuinzaine(
         orderBy: { id: "asc" },
         select: { id: true },
       });
+      const noticeDays = await noticeDelayDays(tx);
       let publishedCount = 0;
       let derogationCount = 0;
 
@@ -318,7 +330,7 @@ export async function publishQuinzaine(
         await tx.$queryRaw`SELECT id FROM "Shift" WHERE id = ${candidate.id} FOR UPDATE`;
         const shift = await tx.shift.findUnique({ where: { id: candidate.id } });
         if (!shift || shift.status !== "BROUILLON" || shift.startTime < startDate || shift.startTime > endDate) continue;
-        const noticeCheck = checkNoticePeriod(shift.startTime, now);
+        const noticeCheck = checkNoticePeriod(shift.startTime, now, noticeDays);
         const requiresDerogation = noticeCheck.requiresDerogation;
         const newStatus = requiresDerogation ? "EN_ATTENTE_DEROGATION" : "PUBLIE";
 
@@ -388,6 +400,7 @@ export async function updateShift(
   input: Partial<ShiftInput>
 ): Promise<ActionResult> {
   try {
+    refreshViews();
     const actor = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
     shiftId = IdSchema.parse(shiftId);
     input = UpdateShiftInputSchema.parse(input);
@@ -403,6 +416,17 @@ export async function updateShift(
       }
       if (currentShift.leaveAction) {
         return { success: false, error: "Une décision liée à un congé attend l'accord du salarié." };
+      }
+      const nextStart = input.startTime ?? currentShift.startTime;
+      const nextEnd = input.endTime ?? currentShift.endTime;
+      if (
+        nextStart.getTime() === currentShift.startTime.getTime() &&
+        nextEnd.getTime() === currentShift.endTime.getTime() &&
+        (input.userId ?? currentShift.userId) === currentShift.userId &&
+        (input.slotId ?? currentShift.slotId) === currentShift.slotId
+      ) {
+        // Rien n'a changé : la signature et la version du planning restent valables.
+        return { success: true, data: currentShift };
       }
 
       const updatedData = {
@@ -477,9 +501,10 @@ export async function updateShift(
         };
       }
 
-      // Délai de prévenance recalculé à la modification
-      const noticeCheck = checkNoticePeriod(validated.startTime, new Date());
-      const isLate = noticeCheck.requiresDerogation;
+      // Délai de prévenance recalculé à la modification. Un brouillon reste un brouillon :
+      // le salarié n'en est informé, et son accord n'est demandé, qu'à la publication.
+      const noticeCheck = checkNoticePeriod(validated.startTime, new Date(), await noticeDelayDays(tx));
+      const isLate = noticeCheck.requiresDerogation && currentShift.status !== "BROUILLON";
       const finalStatus = isLate ? "EN_ATTENTE_DEROGATION" : currentShift.status;
 
       const updated = await tx.shift.update({
@@ -493,6 +518,8 @@ export async function updateShift(
           isLateModification: isLate,
           derogationRequestedAt: isLate ? new Date() : null,
           derogationAcceptedAt: isLate ? null : currentShift.derogationAcceptedAt,
+          // La signature portait sur l'ancien horaire : le salarié doit signer la nouvelle version.
+          acknowledgedAt: null,
           planningVersion: updatedData.planningVersion,
         },
       });
@@ -519,6 +546,7 @@ export async function updateShift(
 
 export async function deleteShift(shiftId: string): Promise<ActionResult> {
   try {
+    refreshViews();
     const actor = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
     shiftId = IdSchema.parse(shiftId);
     return await prisma.$transaction(async (tx) => {
@@ -528,7 +556,7 @@ export async function deleteShift(shiftId: string): Promise<ActionResult> {
         include: { _count: { select: { timeEntries: true, shiftSwaps: true, replacementRequests: true } } },
       });
       if (!shift) return { success: false, error: "Shift introuvable", code: "NOT_FOUND" };
-      if (shift.leaveAction) return { success: false, error: "Une décision liée à un congé attend l'accord du salarié." };
+      if (shift.leaveAction && shift.status !== "BROUILLON") return { success: false, error: "Une décision liée à un congé attend l'accord du salarié." };
       if (shift._count.timeEntries > 0) {
         return { success: false, error: "Impossible de supprimer un shift associé à un pointage.", code: "HAS_TIME_ENTRIES" };
       }
@@ -558,67 +586,59 @@ export async function deleteShift(shiftId: string): Promise<ActionResult> {
 }
 
 /**
- * Émargement standard du collaborateur pour le planning publié.
- * Enregistre obligatoirement la version exacte du planning (planningVersion) au moment de la signature.
- * RBAC : SALARIE titulaire du créneau (ou MANAGER/SUPER_ADMIN).
+ * Émargement du planning publié : une seule signature pour tous les services affichés.
+ * Chaque service est signé dans la version exacte que le salarié a sous les yeux ; si l'un d'eux a
+ * changé entre-temps, rien n'est signé. Seul le titulaire peut signer.
  */
-export async function acknowledgeShift(input: {
-  shiftId: string;
-}): Promise<ActionResult> {
+export async function acknowledgePlanning(input: {
+  shifts: { id: string; planningVersion: number }[];
+}): Promise<ActionResult<{ signedCount: number }>> {
   try {
+    refreshViews();
     const user = await getCurrentUser();
     if (!user) {
       return { success: false, error: "UNAUTHORIZED", code: "UNAUTHORIZED" };
     }
+    const requested = new Map(AcknowledgePlanningSchema.parse(input).shifts.map((shift) => [shift.id, shift.planningVersion]));
+    const signedAt = new Date();
 
-    const validated = AcknowledgeShiftSchema.parse(input);
+    return await prisma.$transaction(async (tx) => {
+      const ids = [...requested.keys()].sort();
+      await tx.$queryRaw`SELECT id FROM "Shift" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`;
+      const shifts = await tx.shift.findMany({ where: { id: { in: ids }, userId: user.id } });
+      if (shifts.length !== ids.length || shifts.some((shift) =>
+        shift.status !== "PUBLIE" || shift.planningVersion !== requested.get(shift.id))) {
+        return {
+          success: false,
+          error: "Le planning a changé. Relisez-le avant de signer.",
+          code: "PLANNING_CHANGED",
+        };
+      }
 
-    const shift = await prisma.shift.findUnique({
-      where: { id: validated.shiftId },
-    });
-
-    if (!shift) {
-      return { success: false, error: "Shift introuvable", code: "NOT_FOUND" };
-    }
-
-    // Le salarié ne peut émarger que pour lui-même
-    if (user.role === "SALARIE" && shift.userId !== user.id) {
-      return { success: false, error: "Accès refusé", code: "FORBIDDEN" };
-    }
-
-    const acknowledgeTimestamp = new Date();
-
-    const result = await prisma.$transaction(async (tx) => {
-      const updatedShift = await tx.shift.update({
-        where: { id: shift.id },
-        data: {
-          acknowledgedAt: acknowledgeTimestamp,
-        },
+      const unsigned = shifts.filter((shift) => !shift.acknowledgedAt);
+      await tx.shift.updateMany({
+        where: { id: { in: unsigned.map((shift) => shift.id) } },
+        data: { acknowledgedAt: signedAt },
       });
-
-      await tx.auditLog.create({
-        data: {
+      await tx.auditLog.createMany({
+        data: unsigned.map((shift) => ({
           action: "SHIFT_ACKNOWLEDGED",
           tableName: "Shift",
           recordId: shift.id,
           userId: user.id,
-          payloadOld: {
-            acknowledgedAt: shift.acknowledgedAt,
-            planningVersion: shift.planningVersion,
-          },
+          payloadOld: { acknowledgedAt: null, planningVersion: shift.planningVersion },
           payloadNew: {
-            acknowledgedAt: acknowledgeTimestamp,
+            acknowledgedAt: signedAt.toISOString(),
             acknowledgedVersion: shift.planningVersion,
+            startTime: shift.startTime.toISOString(),
+            endTime: shift.endTime.toISOString(),
             signedBy: user.id,
           },
-          timestamp: acknowledgeTimestamp,
-        },
+          timestamp: signedAt,
+        })),
       });
-
-      return updatedShift;
+      return { success: true, data: { signedCount: unsigned.length } };
     });
-
-    return { success: true, data: result };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Erreur inconnue";
     return { success: false, error: message };
@@ -635,6 +655,7 @@ export async function acceptDerogation(input: {
   planningVersion?: number;
 }): Promise<ActionResult> {
   try {
+    refreshViews();
     const user = await getCurrentUser();
     if (!user) {
       return { success: false, error: "UNAUTHORIZED", code: "UNAUTHORIZED" };
@@ -662,6 +683,8 @@ export async function acceptDerogation(input: {
         data: {
           status: shift.leaveAction === "RELEASE" ? "ANNULE" : "PUBLIE",
           derogationAcceptedAt: acceptanceTime,
+          // L'accord exprès vaut prise de connaissance de ce service dans cette version.
+          acknowledgedAt: acceptanceTime,
           derogationComment: validated.comment ?? null,
           leaveAction: null,
         },
@@ -687,4 +710,105 @@ export async function acceptDerogation(input: {
     const message = err instanceof Error ? err.message : "Erreur inconnue";
     return { success: false, error: message };
   }
+}
+
+/**
+ * Refus par l'équipier d'une modification tardive (J < 8).
+ *  - S'il avait déjà un horaire publié pour ce service, cet horaire est rétabli.
+ *  - Sinon (ajout tardif), le service lui est retiré et redevient à pourvoir.
+ * Le refus est tracé et signalé au manager.
+ */
+export async function refuseDerogation(input: {
+  shiftId: string;
+  planningVersion: number;
+  comment?: string;
+}): Promise<ActionResult<{ restored: boolean }>> {
+  try {
+    refreshViews();
+    const user = await getCurrentUser();
+    if (!user) {
+      return { success: false, error: "UNAUTHORIZED", code: "UNAUTHORIZED" };
+    }
+    const validated = DerogationRefusalSchema.parse(input);
+    const now = new Date();
+
+    return await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${user.id} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "Shift" WHERE id = ${validated.shiftId} FOR UPDATE`;
+      const shift = await tx.shift.findUnique({ where: { id: validated.shiftId } });
+      if (!shift || shift.userId !== user.id) throw new Error("Créneau introuvable ou accès refusé.");
+      if (shift.status !== "EN_ATTENTE_DEROGATION") throw new Error("Cette dérogation n'est plus en attente.");
+      if (shift.planningVersion !== validated.planningVersion) {
+        throw new Error("Le planning a changé. Actualisez la page avant de répondre.");
+      }
+
+      let previous: { startTime: Date; endTime: Date; acknowledgedAt: Date | null } | null = null;
+      if (shift.leaveAction === "RELEASE") {
+        previous = { startTime: shift.startTime, endTime: shift.endTime, acknowledgedAt: shift.acknowledgedAt };
+      } else if (!shift.leaveAction) {
+        previous = await lastPublishedSchedule(tx, shift);
+      }
+      if (previous) {
+        const overlap = await tx.shift.findFirst({
+          where: {
+            userId: user.id, id: { not: shift.id }, status: { not: "ANNULE" },
+            startTime: { lt: previous.endTime }, endTime: { gt: previous.startTime },
+          },
+        });
+        if (overlap) {
+          throw new Error("Votre ancien horaire chevauche un autre de vos services. Voyez directement avec votre manager.");
+        }
+      }
+
+      const updated = await tx.shift.update({
+        where: { id: shift.id },
+        data: {
+          ...(previous ? { ...previous, status: "PUBLIE" as const } : { status: "ANNULE" as const }),
+          isLateModification: false,
+          derogationRequestedAt: null,
+          derogationComment: validated.comment || null,
+          leaveAction: null,
+          planningVersion: shift.planningVersion + 1,
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          action: "DEROGATION_REFUSED",
+          tableName: "Shift",
+          recordId: shift.id,
+          userId: user.id,
+          payloadOld: JSON.parse(JSON.stringify(shift)) as Prisma.InputJsonValue,
+          payloadNew: JSON.parse(JSON.stringify(updated)) as Prisma.InputJsonValue,
+          timestamp: now,
+        },
+      });
+      return { success: true, data: { restored: Boolean(previous) } };
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Erreur inconnue";
+    return { success: false, error: message };
+  }
+}
+
+/**
+ * Dernier horaire publié de ce service pour ce salarié, relu dans le registre d'audit :
+ * on remonte les modifications restées en attente jusqu'à l'état publié qui les précédait.
+ */
+async function lastPublishedSchedule(tx: Prisma.TransactionClient, shift: Shift) {
+  const history = await tx.auditLog.findMany({
+    where: { tableName: "Shift", recordId: shift.id, action: { in: ["SHIFT_UPDATED", "SHIFT_PUBLISHED"] } },
+    orderBy: { timestamp: "desc" },
+    select: { payloadOld: true },
+  });
+  for (const { payloadOld } of history) {
+    const old = payloadOld as { status?: string; userId?: string; startTime?: string; endTime?: string; acknowledgedAt?: string | null } | null;
+    if (old?.status === "EN_ATTENTE_DEROGATION" && old.userId === shift.userId) continue;
+    if (old?.status !== "PUBLIE" || old.userId !== shift.userId || !old.startTime || !old.endTime) return null;
+    return {
+      startTime: new Date(old.startTime),
+      endTime: new Date(old.endTime),
+      acknowledgedAt: old.acknowledgedAt ? new Date(old.acknowledgedAt) : null,
+    };
+  }
+  return null;
 }

@@ -7,8 +7,9 @@ import * as shiftActions from "@/actions/shift-actions";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 vi.mock("@/actions/shift-actions", () => ({
-  acknowledgeShift: vi.fn(),
+  acknowledgePlanning: vi.fn(),
   acceptDerogation: vi.fn(),
+  refuseDerogation: vi.fn(),
 }));
 
 describe("SalariePlanningView", () => {
@@ -39,7 +40,7 @@ describe("SalariePlanningView", () => {
 
   it("regroupe les créneaux et absences par jour et ouvre la dérogation du bon créneau", () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-11-24T10:00:00Z"));
+    vi.setSystemTime(new Date("2026-11-24T09:00:00Z"));
     render(<SalariePlanningView shifts={[
       { id: "midi", startTime: new Date("2026-11-24T10:00:00Z"), endTime: new Date("2026-11-24T14:00:00Z"), status: "PUBLIE", acknowledgedAt: new Date() },
       { id: "soir", startTime: new Date("2026-11-24T17:00:00Z"), endTime: new Date("2026-11-24T21:00:00Z"), status: "EN_ATTENTE_DEROGATION", planningVersion: 3 },
@@ -107,6 +108,7 @@ describe("SalariePlanningView", () => {
   });
 
   it("affiche la bannière bloquante de dérogation pour un shift à J < 8 et exige la mention exacte", async () => {
+    vi.useFakeTimers({ now: new Date("2025-05-30T10:00:00Z"), toFake: ["Date"] });
     const lateShift = {
       id: "late-shift-1",
       startTime: new Date("2025-06-01T12:00:00Z"),
@@ -155,34 +157,27 @@ describe("SalariePlanningView", () => {
     });
   });
 
-  it("propose l'émargement légal si le planning est publié et non émargé", async () => {
-    const shift = {
-      id: "shift-norm",
-      startTime: new Date("2025-06-10T12:00:00Z"),
-      endTime: new Date("2025-06-10T18:00:00Z"),
-      status: "PUBLIE",
-      isLateModification: false,
-      acknowledgedAt: null,
-      planningVersion: 2,
-    };
+  it("enregistre un refus de modification tardive", async () => {
+    vi.useFakeTimers({ now: new Date("2025-05-30T10:00:00Z"), toFake: ["Date"] });
+    vi.mocked(shiftActions.refuseDerogation).mockResolvedValue({ success: true, data: { restored: true } });
+    render(<SalariePlanningView shifts={[{ id: "late", startTime: new Date("2025-06-01T12:00:00Z"), endTime: new Date("2025-06-01T18:00:00Z"), status: "EN_ATTENTE_DEROGATION", planningVersion: 4 }]} />);
+    fireEvent.click(screen.getByText(/Examiner la dérogation/i));
+    fireEvent.click(screen.getByRole("button", { name: "Refuser la modification" }));
+    await waitFor(() => expect(shiftActions.refuseDerogation).toHaveBeenCalledWith({ shiftId: "late", planningVersion: 4, comment: undefined }));
+    expect(await screen.findByText(/Votre ancien horaire est rétabli/)).toBeDefined();
+  });
 
-    vi.mocked(shiftActions.acknowledgeShift).mockResolvedValue({
-      success: true,
-      data: {} as any,
+  it("signe en une fois les services à venir, sans les services passés", async () => {
+    vi.useFakeTimers({ now: new Date("2025-06-05T10:00:00Z"), toFake: ["Date"] });
+    vi.mocked(shiftActions.acknowledgePlanning).mockResolvedValue({ success: true, data: { signedCount: 2 } });
+    const shift = (id: string, day: string, planningVersion: number) => ({
+      id, startTime: new Date(`${day}T12:00:00Z`), endTime: new Date(`${day}T18:00:00Z`), status: "PUBLIE", acknowledgedAt: null, planningVersion,
     });
-
-    render(<SalariePlanningView shifts={[shift]} />);
-
-    expect(screen.getByText(/Émargement obligatoire/i)).toBeDefined();
-    expect(screen.getByText(/Version 2/i)).toBeDefined();
-
-    const ackButton = screen.getByText(/J'ai pris connaissance de mon planning/i);
-    fireEvent.click(ackButton);
-
-    await waitFor(() => {
-      expect(shiftActions.acknowledgeShift).toHaveBeenCalledWith({
-        shiftId: "shift-norm",
-      });
-    });
+    render(<SalariePlanningView shifts={[shift("passe", "2025-06-01", 1), shift("a", "2025-06-10", 2), shift("b", "2025-06-12", 3)]} />);
+    expect(screen.getByText("2 services")).toBeDefined();
+    fireEvent.click(screen.getByText(/J'ai pris connaissance de mon planning/i));
+    await waitFor(() => expect(shiftActions.acknowledgePlanning).toHaveBeenCalledWith({
+      shifts: [{ id: "a", planningVersion: 2 }, { id: "b", planningVersion: 3 }],
+    }));
   });
 });

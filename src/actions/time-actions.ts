@@ -1,60 +1,79 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { refreshViews } from "@/lib/refresh-views";
 import { getCurrentUser, requireUserWithRoles } from "@/lib/auth";
 import {
   ArbitrateTimeEntrySchema,
   type ArbitrateTimeEntryInput,
   MissedClockInSchema,
-  ClockInInputSchema,
   ClockOutInputSchema,
   OperationalStatusSchema,
   type MissedClockInInput,
 } from "@/schemas/validations";
 import { roundClockOutTime } from "@/lib/hcr-rules";
-import type { QualificationStatus, Prisma } from "@prisma/client";
+import {
+  findShiftToClock,
+  isCoveredByEntry,
+  isForgottenClockOut,
+  plannedBlockEnd,
+  qualifyClocking,
+} from "@/lib/clocking";
+import type { Prisma } from "@prisma/client";
 
 export type ActionResult<T = unknown> =
   | { success: true; data: T }
   | { success: false; error: string; code?: string; fieldErrors?: Record<string, string[]> };
 
 /**
- * Prise de poste effective du salarié.
- * Règle impérative : Horodatage système strict (new Date()) appliqué côté serveur.
- * Aucune heure injectée par le client n'est acceptée.
+ * Services publiés du salarié autour de maintenant, avec ses pointages de la même période.
  */
-export async function clockIn(input?: {
-  userId?: string;
-  shiftId?: string;
-}): Promise<ActionResult> {
+async function clockingContext(tx: Prisma.TransactionClient, userId: string, now: Date) {
+  const from = new Date(now.getTime() - 36 * 60 * 60 * 1000);
+  const to = new Date(now.getTime() + 36 * 60 * 60 * 1000);
+  const [shifts, entries] = await Promise.all([
+    tx.shift.findMany({
+      where: { userId, status: "PUBLIE", startTime: { gte: from, lte: to } },
+      orderBy: { startTime: "asc" },
+    }),
+    tx.timeEntry.findMany({ where: { userId, clockInTime: { gte: from } } }),
+  ]);
+  return { shifts, entries };
+}
+
+/**
+ * Prise de poste du salarié connecté.
+ *  - Horodatage système strict : aucune heure ni aucun service envoyé par le client n'est accepté.
+ *  - Le serveur rattache lui-même le service publié du moment. Sans service prévu, le pointage est
+ *    accepté (le temps travaillé doit toujours être enregistré) puis soumis à l'arbitrage du manager.
+ *  - Un seul pointage ouvert à la fois.
+ */
+export async function clockIn(): Promise<ActionResult> {
   try {
+    refreshViews();
     const user = await getCurrentUser();
     if (!user) {
       return { success: false, error: "UNAUTHORIZED", code: "UNAUTHORIZED" };
     }
-    input = ClockInInputSchema.parse(input);
 
-    // Règle de sécurité stricte : l'identité du salarié est déduite de la session serveur
-    const targetUserId = input?.userId ?? user.id;
+    const now = new Date();
+    return await prisma.$transaction(async (tx) => {
+      // Verrou : deux appuis simultanés ne doivent pas créer deux pointages.
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${user.id} FOR UPDATE`;
+      const { shifts, entries } = await clockingContext(tx, user.id, now);
+      const open = entries.find((entry) => !entry.rawClockOutTime && !entry.arbitratedAt && !isForgottenClockOut(entry, now));
+      if (open) {
+        return { success: false, error: "Votre service est déjà commencé.", code: "ALREADY_OPEN" };
+      }
 
-    // Un salarié ne peut pointer que pour lui-même
-    if (user.role === "SALARIE" && targetUserId !== user.id) {
-      return { success: false, error: "Accès refusé", code: "FORBIDDEN" };
-    }
-
-    // Horodatage système strict inviolable
-    const serverClockInTime = new Date();
-
-    const result = await prisma.$transaction(async (tx) => {
+      const clocked = new Set(entries.map((entry) => entry.shiftId));
+      const shift = findShiftToClock(
+        shifts.filter((item) => !clocked.has(item.id) && !isCoveredByEntry(item, entries)),
+        now,
+      );
       const entry = await tx.timeEntry.create({
-        data: {
-          userId: targetUserId,
-          shiftId: input?.shiftId ?? null,
-          clockInTime: serverClockInTime,
-          qualification: "CONFORME",
-        },
+        data: { userId: user.id, shiftId: shift?.id ?? null, clockInTime: now, qualification: "CONFORME" },
       });
-
       await tx.auditLog.create({
         data: {
           action: "CLOCK_IN",
@@ -62,14 +81,11 @@ export async function clockIn(input?: {
           recordId: entry.id,
           userId: user.id,
           payloadNew: entry as unknown as Prisma.InputJsonValue,
-          timestamp: serverClockInTime,
+          timestamp: now,
         },
       });
-
-      return entry;
+      return { success: true, data: entry };
     });
-
-    return { success: true, data: result };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Erreur inconnue";
     return { success: false, error: message };
@@ -77,17 +93,16 @@ export async function clockIn(input?: {
 }
 
 /**
- * Fin de service effective du salarié.
- * Règles impératives :
- *  - Horodatage système strict (new Date()) appliqué côté serveur.
- *  - Calcul de l'arrondi standardisé au quart d'heure (15 min).
- *  - Enregistrement du motif en cas d'écart.
+ * Fin de service du salarié connecté.
+ *  - Horodatage système strict et arrondi au quart d'heure.
+ *  - Comparaison au planning : tout écart exige un motif et part à l'arbitrage du manager.
  */
 export async function clockOut(input: {
   timeEntryId: string;
   discrepancyReason?: string;
 }): Promise<ActionResult> {
   try {
+    refreshViews();
     const user = await getCurrentUser();
     if (!user) {
       return { success: false, error: "UNAUTHORIZED", code: "UNAUTHORIZED" };
@@ -101,23 +116,44 @@ export async function clockOut(input: {
         include: { shift: true },
       });
       if (!currentEntry) return { success: false, error: "Pointage introuvable", code: "NOT_FOUND" };
-      if (user.role === "SALARIE" && currentEntry.userId !== user.id) {
+      if (currentEntry.userId !== user.id) {
         return { success: false, error: "Accès refusé", code: "FORBIDDEN" };
       }
-      if (currentEntry.rawClockOutTime != null) {
+      if (currentEntry.rawClockOutTime != null || currentEntry.arbitratedAt != null) {
         return { success: false, error: "Ce pointage a déjà été clôturé.", code: "ALREADY_CLOSED" };
       }
-      const serverClockOutTime = new Date();
-      const roundedClockOut = roundClockOutTime(serverClockOutTime, 15, "nearest");
+      const now = new Date();
+      if (isForgottenClockOut(currentEntry, now)) {
+        return {
+          success: false,
+          error: "Cette fin de service a été oubliée. Votre manager doit la régulariser.",
+          code: "FORGOTTEN_CLOCK_OUT",
+        };
+      }
+
+      const { shifts } = await clockingContext(tx, user.id, now);
+      const planned = currentEntry.shift
+        ? { start: currentEntry.shift.startTime, end: plannedBlockEnd(currentEntry.shift, shifts) }
+        : null;
+      const qualification = qualifyClocking({ start: currentEntry.clockInTime, end: now }, planned);
+      const reason = input.discrepancyReason?.trim() || null;
+      if (qualification !== "CONFORME" && !reason) {
+        return {
+          success: false,
+          error: "Un motif est obligatoire : vos heures diffèrent du planning.",
+          code: "REASON_REQUIRED",
+        };
+      }
+
       const updated = await tx.timeEntry.update({
-        where: { id: input.timeEntryId },
+        where: { id: currentEntry.id },
         data: {
-          rawClockOutTime: serverClockOutTime,
-          roundedClockOutTime: roundedClockOut,
-          discrepancyReason: input.discrepancyReason ?? null,
+          rawClockOutTime: now,
+          roundedClockOutTime: roundClockOutTime(now, 15, "nearest"),
+          qualification,
+          discrepancyReason: reason,
         },
       });
-
       await tx.auditLog.create({
         data: {
           action: "CLOCK_OUT",
@@ -126,7 +162,7 @@ export async function clockOut(input: {
           userId: user.id,
           payloadOld: currentEntry as unknown as Prisma.InputJsonValue,
           payloadNew: updated as unknown as Prisma.InputJsonValue,
-          timestamp: serverClockOutTime,
+          timestamp: now,
         },
       });
 
@@ -141,15 +177,17 @@ export async function clockOut(input: {
 /**
  * Création d'imprévus sans pointage (Absence injustifiée, maladie, congés).
  * Règle impérative : Le salarié n'ayant pas déclenché de pointage, le manager
+ * (un retard n'est pas une absence : il se saisit avec les heures réelles, via recordMissedClockIn)
  * génère un TimeEntry à 0 heure (clockInTime = shift.startTime, clockOut = shift.startTime) tracé dans AuditLog.
  * RBAC : MANAGER ou SUPER_ADMIN.
  */
 export async function recordOperationalStatus(
   shiftId: string,
-  qualification: QualificationStatus,
+  qualification: "ABSENT_INJUSTIFIE" | "MALADIE" | "VACANCES",
   reason?: string
 ): Promise<ActionResult> {
   try {
+    refreshViews();
     const manager = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
     ({ shiftId, qualification, reason } = OperationalStatusSchema.parse({ shiftId, qualification, reason }));
 
@@ -165,6 +203,8 @@ export async function recordOperationalStatus(
 
     // TimeEntry à 0 heure (clockInTime = shift.startTime, rawClockOutTime = shift.startTime)
     const result = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Shift" WHERE id = ${shift.id} FOR UPDATE`;
+      if (await tx.timeEntry.findFirst({ where: { shiftId: shift.id } })) return null;
       const entry = await tx.timeEntry.create({
         data: {
           shiftId: shift.id,
@@ -194,6 +234,13 @@ export async function recordOperationalStatus(
       return entry;
     });
 
+    if (!result) {
+      return {
+        success: false,
+        error: "Ce service a déjà un pointage : utilisez « Rectifier ».",
+        code: "HAS_TIME_ENTRY",
+      };
+    }
     return { success: true, data: result };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Erreur inconnue";
@@ -208,13 +255,14 @@ export async function recordOperationalStatus(
  *  - Anti-collision : Vérifie si un TimeEntry existe déjà pour ce shiftId afin d'éviter les erreurs de contrainte.
  *  - Si un pointage existe déjà, met à jour les champs de correction et de motif.
  *  - Arrondi automatique au quart d'heure sur l'heure de fin réelle.
- *  - Qualification : CONFORME si identique aux heures planifiées, sinon HEURES_MODIFIEES.
+ *  - Qualification selon le planning : CONFORME, RETARD (avec les heures réellement travaillées) ou HEURES_MODIFIEES.
  *  - Enregistrement dans une transaction atomique avec AuditLog.
  */
 export async function recordMissedClockIn(
   input: MissedClockInInput
 ): Promise<ActionResult> {
   try {
+    refreshViews();
     const manager = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
     const validated = MissedClockInSchema.parse(input);
 
@@ -228,13 +276,10 @@ export async function recordMissedClockIn(
 
     const roundedClockOut = roundClockOutTime(validated.actualEndTime, 15, "nearest");
 
-    const isConforme =
-      validated.actualStartTime.getTime() === shift.startTime.getTime() &&
-      validated.actualEndTime.getTime() === shift.endTime.getTime();
-
-    const qualification: QualificationStatus = isConforme
-      ? "CONFORME"
-      : "HEURES_MODIFIEES";
+    const qualification = qualifyClocking(
+      { start: validated.actualStartTime, end: validated.actualEndTime },
+      { start: shift.startTime, end: shift.endTime },
+    );
 
     const timestamp = new Date();
 
@@ -318,6 +363,7 @@ export async function arbitrateTimeEntry(
   input: Omit<ArbitrateTimeEntryInput, "managerId"> & { managerId?: string }
 ): Promise<ActionResult> {
   try {
+    refreshViews();
     const manager = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
     const validated = ArbitrateTimeEntrySchema.parse({
       ...input,

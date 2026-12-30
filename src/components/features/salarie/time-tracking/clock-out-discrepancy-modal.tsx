@@ -3,11 +3,13 @@
 import React, { useState } from "react";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { formatAppTime } from "@/lib/time-utils";
 
 export interface ClockOutDiscrepancyModalProps {
   isOpen: boolean;
   onClose: () => void;
   onConfirm: (reason: string) => void;
+  startTime: Date;
   rawTime: Date;
   roundedTime: Date;
   scheduledEndTime?: Date;
@@ -18,6 +20,7 @@ export function ClockOutDiscrepancyModal({
   isOpen,
   onClose,
   onConfirm,
+  startTime,
   rawTime,
   roundedTime,
   scheduledEndTime,
@@ -25,9 +28,6 @@ export function ClockOutDiscrepancyModal({
 }: ClockOutDiscrepancyModalProps) {
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
-
-  const formatTime = (d: Date) =>
-    d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
 
   const handleConfirm = () => {
     if (!reason.trim()) {
@@ -42,24 +42,28 @@ export function ClockOutDiscrepancyModal({
     <Dialog
       isOpen={isOpen}
       onClose={onClose}
-      title="Fin de service — Motif d'écart"
-      description="Un écart est constaté par rapport à votre fin de service prévue."
+      title="Fin de service : motif de l'écart"
+      description={scheduledEndTime ? "Vos heures diffèrent du planning. Indiquez pourquoi." : "Ce service n'était pas prévu au planning. Indiquez pourquoi."}
     >
       <div className="flex flex-col gap-4">
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-sm text-amber-900 flex flex-col gap-1">
+          <div className="flex justify-between">
+            <span>Début pointé :</span>
+            <span className="font-semibold">{formatAppTime(startTime)}</span>
+          </div>
           {scheduledEndTime && (
             <div className="flex justify-between">
               <span>Fin prévue au planning :</span>
-              <span className="font-bold">{formatTime(scheduledEndTime)}</span>
+              <span className="font-bold">{formatAppTime(scheduledEndTime)}</span>
             </div>
           )}
           <div className="flex justify-between">
             <span>Heure réelle de pointage :</span>
-            <span className="font-semibold">{formatTime(rawTime)}</span>
+            <span className="font-semibold">{formatAppTime(rawTime)}</span>
           </div>
           <div className="flex justify-between border-t border-amber-200/60 pt-1 mt-1 text-emerald-800">
-            <span>Arrondi au quart d&apos;heure légal :</span>
-            <span className="font-bold">{formatTime(roundedTime)}</span>
+            <span>Arrondi au quart d&apos;heure :</span>
+            <span className="font-bold">{formatAppTime(roundedTime)}</span>
           </div>
         </div>
 
@@ -68,7 +72,7 @@ export function ClockOutDiscrepancyModal({
             htmlFor="discrepancy-reason"
             className="text-sm font-semibold text-gray-700"
           >
-            Motif de la prolongation ou de l&apos;écart (obligatoire) :
+            Motif (obligatoire) :
           </label>
           <textarea
             id="discrepancy-reason"

@@ -40,9 +40,8 @@ export function SalarieShiftCard({
     (1000 * 60 * 60)
   ).toFixed(1);
 
-  const isPendingDerogation =
-    shift.status === "EN_ATTENTE_DEROGATION" ||
-    (shift.isLateModification && !shift.derogationAcceptedAt);
+  const isPendingDerogation = shift.status === "EN_ATTENTE_DEROGATION";
+  const isUpcoming = start > new Date();
 
   return (
     <div
@@ -61,7 +60,9 @@ export function SalarieShiftCard({
           {isPendingDerogation ? (
             <Badge variant="warning">Accord dérogatoire requis</Badge>
           ) : shift.status === "PUBLIE" ? (
-            <Badge variant="success">Publié</Badge>
+            shift.acknowledgedAt
+              ? <Badge variant="success">Signé</Badge>
+              : <Badge variant="default">À signer</Badge>
           ) : (
             <Badge variant="secondary">{shift.status}</Badge>
           )}
@@ -83,7 +84,7 @@ export function SalarieShiftCard({
             </Button>
           )}
 
-          {!isPendingDerogation && shift.status === "PUBLIE" && onProposeSwap && (
+          {!isPendingDerogation && isUpcoming && shift.status === "PUBLIE" && onProposeSwap && (
             <Button
               variant="outline"
               size="sm"

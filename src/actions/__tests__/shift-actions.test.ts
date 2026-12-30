@@ -3,7 +3,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   createShift,
   updateShift,
-  acknowledgeShift,
+  acknowledgePlanning,
+  refuseDerogation,
   acceptDerogation,
   deleteShift,
   publishQuinzaine,
@@ -20,10 +21,15 @@ vi.mock("@/lib/prisma", () => ({
       create: vi.fn(),
       update: vi.fn(),
       delete: vi.fn(),
+      findFirst: vi.fn(),
+      updateMany: vi.fn(),
     },
     auditLog: {
       create: vi.fn(),
+      createMany: vi.fn(),
+      findMany: vi.fn(),
     },
+    companySettings: { findUnique: vi.fn().mockResolvedValue(null) },
     leaveRequest: { findMany: vi.fn().mockResolvedValue([]) },
     $queryRaw: vi.fn(),
     $transaction: vi.fn(async (cb: (tx: any) => Promise<any>) => {
@@ -251,38 +257,95 @@ describe("shift-actions.ts", () => {
   });
 
   describe("Émargement et acceptation de dérogation", () => {
-    it("enregistre l'émargement légal avec la version du planning", async () => {
-      vi.spyOn(auth, "getCurrentUser").mockResolvedValue({
-        id: "salarie-1",
-        email: "sal@test.com",
-        role: "SALARIE",
-        firstName: "Paul",
-        lastName: "Salarie",
+    const employee = { id: "salarie-1", email: "sal@test.com", role: "SALARIE" as const, firstName: "Paul", lastName: "Salarie" };
+    const published = (id: string, planningVersion: number, data = {}) => ({
+      id, userId: "salarie-1", status: "PUBLIE", planningVersion, acknowledgedAt: null,
+      startTime: new Date("2027-01-10T10:00:00Z"), endTime: new Date("2027-01-10T14:00:00Z"), ...data,
+    }) as any;
+
+    it("signe tous les services affichés en une fois, chacun dans sa version", async () => {
+      vi.spyOn(auth, "getCurrentUser").mockResolvedValue(employee);
+      vi.mocked(prisma.shift.findMany).mockResolvedValue([published("a", 2), published("b", 3)]);
+      expect(await acknowledgePlanning({ shifts: [{ id: "a", planningVersion: 2 }, { id: "b", planningVersion: 3 }] }))
+        .toEqual({ success: true, data: { signedCount: 2 } });
+      expect(prisma.shift.updateMany).toHaveBeenCalledWith({ where: { id: { in: ["a", "b"] } }, data: { acknowledgedAt: expect.any(Date) } });
+      const { data } = vi.mocked(prisma.auditLog.createMany).mock.calls[0][0] as any;
+      expect(data.map((log: any) => [log.action, log.recordId, log.payloadNew.acknowledgedVersion])).toEqual([
+        ["SHIFT_ACKNOWLEDGED", "a", 2], ["SHIFT_ACKNOWLEDGED", "b", 3],
+      ]);
+    });
+
+    it("ne signe rien si un service a changé ou appartient à quelqu'un d'autre", async () => {
+      vi.spyOn(auth, "getCurrentUser").mockResolvedValue(employee);
+      vi.mocked(prisma.shift.findMany).mockResolvedValue([published("a", 3)]);
+      expect(await acknowledgePlanning({ shifts: [{ id: "a", planningVersion: 2 }] })).toMatchObject({ success: false, code: "PLANNING_CHANGED" });
+      vi.mocked(prisma.shift.findMany).mockResolvedValue([]);
+      expect(await acknowledgePlanning({ shifts: [{ id: "autre", planningVersion: 1 }] })).toMatchObject({ success: false });
+      expect(prisma.shift.updateMany).not.toHaveBeenCalled();
+    });
+
+    describe("refus d'une modification tardive", () => {
+      const pending = published("a", 5, { status: "EN_ATTENTE_DEROGATION", isLateModification: true });
+      const old = { userId: "salarie-1", startTime: "2027-01-10T08:00:00.000Z", endTime: "2027-01-10T12:00:00.000Z" };
+      beforeEach(() => {
+        vi.spyOn(auth, "getCurrentUser").mockResolvedValue(employee);
+        vi.mocked(prisma.shift.findUnique).mockResolvedValue(pending);
+        vi.mocked(prisma.shift.findFirst).mockResolvedValue(null);
+        vi.mocked(prisma.shift.update as any).mockImplementation(async ({ data }: any) => ({ ...pending, ...data }));
       });
 
-      vi.mocked(prisma.shift.findUnique).mockResolvedValue({
-        id: "shift-123",
-        userId: "salarie-1",
-        planningVersion: 2,
-        acknowledgedAt: null,
-      } as any);
-
-      vi.mocked(prisma.shift.update as any).mockImplementation(async ({ data }: any) => {
-        return { id: "shift-123", ...data };
+      it("rétablit le dernier horaire publié, même après plusieurs modifications en attente", async () => {
+        vi.mocked(prisma.auditLog.findMany).mockResolvedValue([
+          { payloadOld: { ...old, status: "EN_ATTENTE_DEROGATION", startTime: "2027-01-10T09:00:00.000Z" } },
+          { payloadOld: { ...old, status: "PUBLIE", acknowledgedAt: "2027-01-01T10:00:00.000Z" } },
+        ] as any);
+        expect(await refuseDerogation({ shiftId: "a", planningVersion: 5, comment: "Cours" })).toEqual({ success: true, data: { restored: true } });
+        expect(prisma.shift.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+          status: "PUBLIE", startTime: new Date(old.startTime), endTime: new Date(old.endTime),
+          acknowledgedAt: new Date("2027-01-01T10:00:00.000Z"), isLateModification: false, planningVersion: 6,
+        }) }));
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ action: "DEROGATION_REFUSED" }) }));
       });
 
-      const res = await acknowledgeShift({ shiftId: "shift-123" });
-      expect(res.success).toBe(true);
-      expect(prisma.auditLog.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            action: "SHIFT_ACKNOWLEDGED",
-            payloadNew: expect.objectContaining({
-              acknowledgedVersion: 2,
-            }),
-          }),
-        })
-      );
+      it("retire un service ajouté tardivement", async () => {
+        vi.mocked(prisma.auditLog.findMany).mockResolvedValue([{ payloadOld: { ...old, status: "BROUILLON" } }] as any);
+        expect(await refuseDerogation({ shiftId: "a", planningVersion: 5 })).toEqual({ success: true, data: { restored: false } });
+        expect(prisma.shift.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "ANNULE" }) }));
+      });
+
+      it("ne reprend jamais l'horaire d'un autre salarié", async () => {
+        vi.mocked(prisma.auditLog.findMany).mockResolvedValue([{ payloadOld: { ...old, userId: "autre", status: "PUBLIE" } }] as any);
+        expect(await refuseDerogation({ shiftId: "a", planningVersion: 5 })).toMatchObject({ data: { restored: false } });
+      });
+
+      it("refuse une version périmée", async () => {
+        expect((await refuseDerogation({ shiftId: "a", planningVersion: 4 })).success).toBe(false);
+        expect(prisma.shift.update).not.toHaveBeenCalled();
+      });
+    });
+
+    it.each([
+      ["PUBLIE", 30, "PUBLIE"],
+      ["PUBLIE", 2, "EN_ATTENTE_DEROGATION"],
+      ["BROUILLON", 2, "BROUILLON"],
+    ])("un service %s modifié à J+%i devient %s et doit être signé à nouveau", async (status, days, expected) => {
+      vi.spyOn(auth, "requireUserWithRoles").mockResolvedValue({ ...employee, id: "m", role: "MANAGER" });
+      const start = new Date(Date.now() + days * 86_400_000); start.setUTCHours(10, 0, 0, 0);
+      const current = published("a", 1, { status, acknowledgedAt: new Date(), startTime: start, endTime: new Date(start.getTime() + 4 * 3_600_000) });
+      vi.mocked(prisma.shift.findUnique).mockResolvedValue(current);
+      vi.mocked(prisma.shift.findMany).mockResolvedValue([]);
+      vi.mocked(prisma.shift.update as any).mockImplementation(async ({ data }: any) => ({ ...current, ...data }));
+      expect(await updateShift("a", { endTime: new Date(start.getTime() + 5 * 3_600_000) })).toMatchObject({
+        success: true, data: { status: expected, acknowledgedAt: null, planningVersion: 2 },
+      });
+    });
+
+    it("conserve la signature si l'enregistrement ne change rien", async () => {
+      vi.spyOn(auth, "requireUserWithRoles").mockResolvedValue({ ...employee, id: "m", role: "MANAGER" });
+      const current = published("a", 1, { slotId: null, acknowledgedAt: new Date() });
+      vi.mocked(prisma.shift.findUnique).mockResolvedValue(current);
+      expect((await updateShift("a", { startTime: current.startTime, endTime: current.endTime })).success).toBe(true);
+      expect(prisma.shift.update).not.toHaveBeenCalled();
     });
 
     it("enregistre l'acceptation de dérogation et repasse le shift en PUBLIE", async () => {

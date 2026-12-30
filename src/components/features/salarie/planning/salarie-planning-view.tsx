@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useTransition } from "react";
-import { ClockWidget } from "@/components/features/salarie/time-tracking/clock-widget";
+import { ClockWidget, type ClockWidgetProps } from "@/components/features/salarie/time-tracking/clock-widget";
 import { SalarieShiftCard } from "./salarie-shift-card";
 import { AcknowledgmentBanner } from "./acknowledgment-banner";
 import { DerogationModal } from "./derogation-modal";
@@ -9,13 +9,13 @@ import { PwaInstallPrompt } from "@/components/features/salarie/pwa-install-prom
 import { AlertBanner } from "@/components/ui/alert-banner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
-import { acknowledgeShift, acceptDerogation } from "@/actions/shift-actions";
+import { acknowledgePlanning, acceptDerogation, refuseDerogation } from "@/actions/shift-actions";
 import { respondToReplacementRequest } from "@/actions/restaurant-planning-actions";
 import { createLeaveRequest } from "@/actions/leave-actions";
 import { logout } from "@/actions/auth-actions";
 import { addDays, format, startOfDay } from "date-fns";
 import { fr } from "date-fns/locale";
-import { toAppTime } from "@/lib/time-utils";
+import { formatAppDay, toAppTime } from "@/lib/time-utils";
 import { Dialog } from "@/components/ui/dialog";
 import { useRouter } from "next/navigation";
 import { canReserveLeave, countLeaveDays, leavePeriodLabel, remainingLeaveDays } from "@/lib/leave-utils";
@@ -36,10 +36,8 @@ export interface SalarieShiftData {
 export interface SalariePlanningViewProps {
   shifts: SalarieShiftData[];
   employeeName?: string;
-  activeTimeEntryId?: string | null;
-  activeClockInTime?: Date | null;
+  clocking?: ClockWidgetProps;
   isLoading?: boolean;
-  onRefresh?: () => void;
   replacementRequests?: { id: string; proposedEmployee: string; startTime: Date; endTime: Date }[];
   leaves?: { id: string; type: string; status: string; startDate: string; endDate: string; dayPeriod?: string }[];
   cpBalance?: { hireDate: string; adjustment: number };
@@ -48,10 +46,8 @@ export interface SalariePlanningViewProps {
 export function SalariePlanningView({
   shifts,
   employeeName,
-  activeTimeEntryId,
-  activeClockInTime,
+  clocking,
   isLoading,
-  onRefresh,
   replacementRequests = [],
   leaves = [],
   cpBalance,
@@ -69,9 +65,7 @@ export function SalariePlanningView({
 
   // Gestion du modal de dérogation
   const [derogationTargetShift, setDerogationTargetShift] = useState<SalarieShiftData | null>(null);
-  const [replacementQueue, setReplacementQueue] = useState(replacementRequests);
 
-  // Recherche du shift en cours ou du prochain shift pour le widget de pointage
   const now = new Date();
   const todayKey = format(toAppTime(now), "yyyy-MM-dd");
   const requestedLeaveDays = leaveStart && leaveEnd && leaveEnd >= leaveStart
@@ -85,36 +79,38 @@ export function SalariePlanningView({
     (leaveStart && leaveEnd && leaveEnd >= leaveStart && hireDate
       ? !canReserveLeave(hireDate, cpBalance!.adjustment, reservations, { startDate: leaveStart, endDate: leaveEnd, dayPeriod })
       : cpRemainingDays < requestedLeaveDays));
-  const currentOrNextShift =
-    shifts.find(
-      (s) => new Date(s.endTime) >= now && s.status !== "ANNULE" && s.leaveAction !== "OVERRIDE"
-    ) || null;
-
-  // Calcul du besoin d'émargement global
-  const unacknowledgedShift = shifts.find(
-    (s) => !s.acknowledgedAt && s.status === "PUBLIE"
-  );
-  const currentPlanningVersion = shifts.reduce(
-    (max, s) => Math.max(max, s.planningVersion || 1),
-    1
-  );
-
-  // Détection des shifts avec dérogation en attente
-  const pendingDerogationShifts = shifts.filter(
-    (s) => s.status === "EN_ATTENTE_DEROGATION" || (s.isLateModification && !s.derogationAcceptedAt)
-  );
+  // Seuls les services à venir ou en cours se signent ou appellent une réponse.
+  const upcomingShifts = shifts.filter((shift) => new Date(shift.endTime) > now);
+  const shiftsToSign = upcomingShifts.filter((shift) => !shift.acknowledgedAt && shift.status === "PUBLIE");
+  const pendingDerogationShifts = upcomingShifts.filter((shift) => shift.status === "EN_ATTENTE_DEROGATION");
 
   const handleAcknowledge = () => {
-    if (!unacknowledgedShift) return;
     setFeedback(null);
     startTransition(async () => {
-      const res = await acknowledgeShift({ shiftId: unacknowledgedShift.id });
-      if (res.success) {
-        setFeedback({ type: "success", text: "Planning émargé avec succès !" });
-        onRefresh?.();
-      } else {
-        setFeedback({ type: "error", text: res.error || "Erreur lors de l'émargement" });
-      }
+      const res = await acknowledgePlanning({
+        shifts: shiftsToSign.map((shift) => ({ id: shift.id, planningVersion: shift.planningVersion ?? 1 })),
+      });
+      setFeedback(res.success
+        ? { type: "success", text: "Planning signé." }
+        : { type: "error", text: res.error });
+    });
+  };
+
+  const handleRefuseDerogation = (comment?: string) => {
+    if (!derogationTargetShift) return;
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await refuseDerogation({
+        shiftId: derogationTargetShift.id,
+        planningVersion: derogationTargetShift.planningVersion ?? 1,
+        comment,
+      });
+      setFeedback(res.success
+        ? { type: "success", text: res.data.restored
+            ? "Refus enregistré. Votre ancien horaire est rétabli et votre manager est informé."
+            : "Refus enregistré. Ce service vous est retiré et votre manager est informé." }
+        : { type: "error", text: res.error });
+      setDerogationTargetShift(null);
     });
   };
 
@@ -134,8 +130,6 @@ export function SalariePlanningView({
           text: "Dérogation acceptée avec succès. Le créneau est maintenant publié.",
         });
         setDerogationTargetShift(null);
-        router.refresh();
-        onRefresh?.();
       } else {
         setFeedback({
           type: "error",
@@ -150,14 +144,12 @@ export function SalariePlanningView({
     startTransition(async () => {
       const result = await respondToReplacementRequest(requestId, accepted);
       if (result.success) {
-        setReplacementQueue((current) => current.filter((request) => request.id !== requestId));
         setFeedback({
           type: "success",
           text: accepted
-            ? "Remplacement accepté. La nouvelle affectation reste soumise à votre accord dérogatoire."
+            ? "Remplacement accepté. Ce service ne vous est plus affecté."
             : "Remplacement refusé. Votre affectation est conservée.",
         });
-        onRefresh?.();
       } else {
         setFeedback({ type: "error", text: result.error });
       }
@@ -193,20 +185,7 @@ export function SalariePlanningView({
       </div>
 
       {/* Widget de pointage de service */}
-      <ClockWidget
-        activeTimeEntryId={activeTimeEntryId}
-        activeClockInTime={activeClockInTime}
-        currentShift={
-          currentOrNextShift
-            ? {
-                id: currentOrNextShift.id,
-                startTime: new Date(currentOrNextShift.startTime),
-                endTime: new Date(currentOrNextShift.endTime),
-              }
-            : null
-        }
-        onEntryChange={onRefresh}
-      />
+      <ClockWidget {...clocking} />
 
       <Button className="w-full min-h-14 text-base font-bold" onClick={() => setLeaveOpen(true)}>
         Demander un CP / RTT / Repos
@@ -222,10 +201,10 @@ export function SalariePlanningView({
         </AlertBanner>
       )}
 
-      {replacementQueue.map((request) => (
+      {replacementRequests.map((request) => (
         <AlertBanner key={request.id} variant="warning" title="Accord préalable requis pour un remplacement">
           <p className="mb-3 text-sm">
-            Le créneau du {new Date(request.startTime).toLocaleDateString("fr-FR")} vous est actuellement affecté.
+            Le créneau du {formatAppDay(request.startTime)} vous est actuellement affecté.
             Le manager propose {request.proposedEmployee} à votre place. Votre affectation reste inchangée tant que vous n&apos;avez pas répondu.
           </p>
           <div className="flex flex-wrap gap-2">
@@ -257,9 +236,10 @@ export function SalariePlanningView({
       )}
 
       {/* Bannière d'émargement légal si planning en attente */}
-      {unacknowledgedShift && pendingDerogationShifts.length === 0 && (
+      {shiftsToSign.length > 0 && (
         <AcknowledgmentBanner
-          planningVersion={currentPlanningVersion}
+          shiftCount={shiftsToSign.length}
+          lastDay={formatAppDay(shiftsToSign[shiftsToSign.length - 1].startTime)}
           onAcknowledge={handleAcknowledge}
           isLoading={isPending}
         />
@@ -305,7 +285,7 @@ export function SalariePlanningView({
                   </div>)}
                   {dayShifts.map((shift) => <SalarieShiftCard key={shift.id} shift={shift}
                     onOpenDerogation={() => setDerogationTargetShift(shift)}
-                    onProposeSwap={() => { window.location.href = `/salarie/bourses?proposeShiftId=${shift.id}`; }} />)}
+                    onProposeSwap={() => { router.push(`/salarie/bourses?proposeShiftId=${shift.id}`); }} />)}
                   {!dayLeaves.length && !dayShifts.length && <p className="text-xs text-gray-500">Aucun créneau</p>}
                 </div>
               </li>;
@@ -355,6 +335,7 @@ export function SalariePlanningView({
           isOpen={Boolean(derogationTargetShift)}
           onClose={() => setDerogationTargetShift(null)}
           onConfirm={handleConfirmDerogation}
+          onRefuse={handleRefuseDerogation}
           isLoading={isPending}
           leaveAction={derogationTargetShift.leaveAction}
           planningVersion={derogationTargetShift.planningVersion}

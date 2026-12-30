@@ -3,7 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { isDemoModeEnabled } from "@/lib/demo-mode";
 import { hashPassword } from "@/lib/password";
 
-export async function GET() {
+/** POST uniquement : un simple lien, un robot ou un préchargement ne doit jamais effacer la base. */
+export async function POST() {
   // Garde-fou strict en production : si le mode démo n'est pas activé, interdire l'accès immédiatement
   if (!isDemoModeEnabled()) {
     return NextResponse.json(
@@ -19,11 +20,25 @@ export async function GET() {
     await prisma.auditLog.deleteMany();
     await prisma.shiftSwap.deleteMany();
     await prisma.timeEntry.deleteMany();
+    await prisma.shiftReplacementRequest.deleteMany();
     await prisma.shift.deleteMany();
+    await prisma.leaveRequest.deleteMany();
     await prisma.masterTemplate.deleteMany();
     await prisma.user.deleteMany();
 
     // 2. Création des comptes
+    await prisma.user.create({
+      data: {
+        matricule: "ADM-001",
+        email: "admin@resto.fr",
+        passwordHash: defaultPasswordHash,
+        firstName: "Camille",
+        lastName: "Administrateur",
+        role: "SUPER_ADMIN",
+        contractWeeklyHours: 39.0,
+      },
+    });
+
     const manager = await prisma.user.create({
       data: {
         matricule: "MGR-001",
@@ -292,7 +307,7 @@ export async function GET() {
             <h1>❌ Erreur d'initialisation de la base</h1>
             <p>${userMessage}</p>
             <pre>${err instanceof Error ? err.message : String(err)}</pre>
-            <a href="/api/dev/seed">Réessayer l'initialisation</a>
+            <a href="/login">Retourner à la page de connexion</a>
           </div>
         </body>
       </html>

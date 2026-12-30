@@ -18,7 +18,7 @@ Application web conçue pour l'hôtellerie-restauration, optimisant l'organisati
 
 - **Salarié :** Consultation du planning nominatif, pointage de fin de shift, émargement et propositions d'échanges[cite: 2, 3].
 - **Manager :** Création du planning, arbitrage contradictoire des pointages, validation des échanges et exports paie[cite: 2, 3].
-- **Super-Admin :** Paramétrage de l'établissement (délai de prévenance, arrondis, comptes)[cite: 2, 3].
+- **Super-Admin :** Seul rôle autorisé à créer, modifier ou désactiver des comptes. Les managers consultent l'équipe en lecture seule.
 
 ## Stack Technique
 
@@ -34,12 +34,51 @@ Application web conçue pour l'hôtellerie-restauration, optimisant l'organisati
 - Les règles de développement et invariants métier sont détaillés dans [`GEMINI.md`](./GEMINI.md)[cite: 3].
 - L'arborescence des dossiers et la topologie de l'application sont décrites dans [`ARCHITECTURE.md`](./ARCHITECTURE.md)[cite: 4].
 
+## Mise en ligne et base de données
+
+`npm run build` ne touche plus à la base. Les évolutions du schéma s'appliquent séparément, après une sauvegarde :
+
+```bash
+npm run db:deploy
+```
+
+- **Base neuve :** `npm run db:deploy` crée toutes les tables.
+- **Base existante créée par `prisma db push` :** marquer une seule fois les migrations comme déjà appliquées, avant le premier `db:deploy` :
+
+```bash
+for m in 20261101000000_socle 20261120000000_restaurant_planning 20261123000000_leave_requests 20261124000000_cp_adjustment 20261125000000_leave_day_period; do npx prisma migrate resolve --applied "$m"; done
+```
+
+### Variables d'environnement
+
+| Variable | Rôle |
+| --- | --- |
+| `DATABASE_URL` | Base PostgreSQL. Utiliser une base différente pour la production et pour les tests |
+| `AUTH_SECRET` | Secret de signature des sessions, obligatoire |
+| `ENABLE_DEMO_MODE` | `true` sur un environnement de test seulement. Toujours ignoré sur la production Vercel (`VERCEL_ENV=production`) |
+
+### Premier administrateur
+
+```bash
+ADMIN_EMAIL=... ADMIN_PASSWORD=... ADMIN_FIRST_NAME=... ADMIN_LAST_NAME=... npm run admin:create
+```
+
+La même commande réinitialise le mot de passe d'un administrateur existant. Les comptes créés avant novembre 2026 depuis l'écran Équipe avaient un mot de passe enregistré en clair : ils sont refusés et doivent recevoir un nouveau mot de passe.
+
+## Règles de pointage
+
+- Le serveur choisit l'heure et le service : celui en cours, ou qui commence dans les deux heures. Un travail non prévu est accepté, puis soumis au manager.
+- Deux services qui se suivent sans coupure se pointent en une seule fois.
+- Au-delà de 10 minutes d'écart avec le planning, le salarié donne un motif et la ligne part dans Arbitrage.
+- Une prise de poste sans fin après 16 heures est un oubli, à régulariser par le manager.
+- Une affectation reste un brouillon invisible jusqu'à la publication. C'est la publication qui demande l'accord du salarié à moins de 8 jours.
+
 ## Vérification manuelle du planning
 
 Dans `/manager/planning`, créer les lignes de postes du planning restaurant, configurer leurs horaires et jours fermés, puis affecter un salarié par glisser-déposer et par sélection suivie d'un clic. Vérifier les récapitulatifs hebdomadaires et mensuels, la publication par semaine, et le contrôle des règles HCR. Un remplacement à moins de huit jours doit rester en attente de l'accord du salarié affecté, disponible dans son planning personnel. Les horaires exceptionnels sont modifiables depuis la case ; la suppression doit être refusée lorsqu'un pointage, une demande d'échange ou une demande de remplacement y est associé.
 
 Dans `/manager/planning-salarie`, vérifier que la navigation par quinzaine fonctionne sans commande de modification. Dans `/manager/planning`, vérifier que les anciens shifts sans poste associé ne sont pas attribués automatiquement à une ligne. Consulter le registre d'audit pour les traces de création, modification et publication. Les exports paie sont accessibles sous `/manager/paie` ; l'ancienne adresse `/manager/exports` reste disponible.
 
-La migration des lignes de postes et des demandes de remplacement est sous `prisma/migrations/20261120000000_restaurant_planning`. Attention : `npm run build` exécute `prisma db push --accept-data-loss` sur la base désignée par `DATABASE_URL` ; utiliser une base dédiée pour les vérifications.
+La migration des lignes de postes et des demandes de remplacement est sous `prisma/migrations/20261120000000_restaurant_planning`.
 
 Pour vérifier les congés, comparer dans `/salarie/planning` les soldes au 30 novembre et au 1er décembre, puis demander un CP et l'arbitrer dans `/manager/arbitrage`. Vérifier les badges fériés dans les trois plannings et affecter un shift un jour férié. Un congé approuvé libère immédiatement les shifts concernés, même à moins de huit jours, avec une trace d'audit pour chaque libération. Dans `/manager/planning`, affecter un salarié en congé et confirmer l'arbitrage ; pour une affectation tardive, vérifier que le congé reste actif jusqu'à l'accord dérogatoire. Contrôler les événements et les versions dans l'audit. La migration correspondante est `prisma/migrations/20261123000000_leave_requests`.

@@ -5,6 +5,7 @@ import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import { Button } from "@/components/ui/button";
 import { arbitrateShiftSwap } from "@/actions/swap-actions";
+import { toAppTime } from "@/lib/time-utils";
 
 export interface PendingSwapItem {
   id: string;
@@ -18,10 +19,9 @@ export interface PendingSwapItem {
 
 interface SwapArbitrationListProps {
   swaps: PendingSwapItem[];
-  onSuccess: () => void;
 }
 
-export function SwapArbitrationList({ swaps, onSuccess }: SwapArbitrationListProps) {
+export function SwapArbitrationList({ swaps }: SwapArbitrationListProps) {
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -36,7 +36,6 @@ export function SwapArbitrationList({ swaps, onSuccess }: SwapArbitrationListPro
     });
     if (res.success) {
       setIsSubmitting(false);
-      onSuccess();
     } else {
       setActionError(res.error);
       setIsSubmitting(false);
@@ -55,7 +54,6 @@ export function SwapArbitrationList({ swaps, onSuccess }: SwapArbitrationListPro
       setIsSubmitting(false);
       setRejectingId(null);
       setRejectReason("");
-      onSuccess();
     } else {
       setActionError(res.error);
       setIsSubmitting(false);
@@ -92,7 +90,7 @@ export function SwapArbitrationList({ swaps, onSuccess }: SwapArbitrationListPro
                 </span>
               </div>
               <div className="text-xs text-slate-500">
-                Shift du {format(new Date(swap.shiftDate), "EEEE dd MMMM yyyy", { locale: fr })} ({swap.shiftTime})
+                Shift du {format(toAppTime(new Date(swap.shiftDate)), "EEEE dd MMMM yyyy", { locale: fr })} ({swap.shiftTime})
               </div>
               {swap.reason && (
                 <div className="text-xs italic text-slate-600 mt-1">

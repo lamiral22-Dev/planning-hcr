@@ -50,6 +50,7 @@ export default async function ManagerLayout({
                 <p className="text-xs text-slate-500">{user.email}</p>
               </div>
 
+              <Link href="/salarie/planning" className="text-xs font-semibold text-blue-700 underline">Mon planning</Link>
               <form action={logout}>
                 <button
                   type="submit"

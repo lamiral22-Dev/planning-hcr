@@ -42,7 +42,7 @@ describe("EquipeView", () => {
   ];
 
   it("affiche la liste des collaborateurs avec leurs statuts et contrats", () => {
-    render(<EquipeView initialUsers={mockUsers} currentUserId="mgr-1" />);
+    render(<EquipeView initialUsers={mockUsers} currentUserId="mgr-1" canManage />);
 
     expect(screen.getByText("Rousseau Thomas")).toBeDefined();
     expect(screen.getByText("SAL-001")).toBeDefined();
@@ -55,13 +55,20 @@ describe("EquipeView", () => {
   });
 
   it("ouvre la modale d'ajout au clic sur 'Ajouter un collaborateur'", () => {
-    render(<EquipeView initialUsers={mockUsers} currentUserId="mgr-1" />);
+    render(<EquipeView initialUsers={mockUsers} currentUserId="mgr-1" canManage />);
 
     const addButton = screen.getByText("Ajouter un collaborateur");
     fireEvent.click(addButton);
 
     expect(screen.getByText("Matricule unique *")).toBeDefined();
     expect(screen.getByText("Adresse email professionnelle *")).toBeDefined();
+  });
+
+  it("est en lecture seule pour un manager", () => {
+    render(<EquipeView initialUsers={mockUsers} currentUserId="mgr-1" />);
+    expect(screen.getByText("Rousseau Thomas")).toBeDefined();
+    expect(screen.queryByText("Ajouter un collaborateur")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Modifier|Désactiver/ })).toBeNull();
   });
 
   it("désactive le bouton de désactivation pour le manager lui-même", () => {
@@ -81,7 +88,7 @@ describe("EquipeView", () => {
       },
     ];
 
-    render(<EquipeView initialUsers={usersWithManager} currentUserId="mgr-1" />);
+    render(<EquipeView initialUsers={usersWithManager} currentUserId="mgr-1" canManage />);
 
     const deactButton = screen.getByRole("button", { name: /Désactiver/i });
     expect(deactButton.hasAttribute("disabled")).toBe(true);
