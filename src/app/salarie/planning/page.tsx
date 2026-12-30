@@ -1,3 +1,4 @@
+import { subDays } from "date-fns";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
 import { SalariePlanningView } from "@/components/features/salarie/planning/salarie-planning-view";
@@ -17,6 +18,8 @@ export default async function SalariePlanningPage() {
     where: {
       userId: user.id,
       status: { in: ["PUBLIE", "EN_ATTENTE_DEROGATION"] },
+      // Trois mois d'historique suffisent à l'écran ; le registre conserve tout.
+      endTime: { gte: subDays(new Date(), 92) },
     },
     orderBy: {
       startTime: "asc",

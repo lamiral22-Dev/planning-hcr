@@ -2,7 +2,7 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { ArbitrageView } from "../arbitrage/arbitrage-view";
+import { TasksView } from "../arbitrage/tasks-view";
 import * as timeActions from "@/actions/time-actions";
 import * as swapActions from "@/actions/swap-actions";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -16,7 +16,7 @@ vi.mock("@/actions/swap-actions", () => ({
   arbitrateShiftSwap: vi.fn(),
 }));
 
-describe("ArbitrageView", () => {
+describe("TasksView", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -38,6 +38,8 @@ describe("ArbitrageView", () => {
     },
   ];
 
+  const noFollowUp = { drafts: [], openPlaces: [], waitingAgreements: [], unsigned: [], refusals: [] };
+
   const mockSwaps = [
     {
       id: "swap-1",
@@ -50,40 +52,44 @@ describe("ArbitrageView", () => {
     },
   ];
 
-  it("affiche la table contradictoire des pointages en écart", () => {
+  it("affiche les pointages en écart avec le motif du salarié", () => {
     render(
-      <ArbitrageView
+      <TasksView
         discrepancies={mockDiscrepancies}
         swaps={mockSwaps}
+        leaves={[]}
+        followUp={noFollowUp}
       />
     );
 
-    expect(screen.getByText("Thomas Blanc")).toBeDefined();
+    expect(screen.getByText(/Thomas Blanc/)).toBeDefined();
     expect(screen.getByText(/Fin de service tardive/i)).toBeDefined();
-    expect(screen.getByRole("button", { name: /Rectifier/i })).toBeDefined();
+    expect(screen.getByRole("button", { name: /Corriger/i })).toBeDefined();
   });
 
   it("exige un motif obligatoire pour valider la rectification managériale", async () => {
     render(
-      <ArbitrageView
+      <TasksView
         discrepancies={mockDiscrepancies}
         swaps={mockSwaps}
+        leaves={[]}
+        followUp={noFollowUp}
       />
     );
 
-    // Clic Rectifier
-    const rectifyBtn = screen.getByRole("button", { name: /Rectifier/i });
+    // Clic Corriger
+    const rectifyBtn = screen.getByRole("button", { name: /Corriger/i });
     fireEvent.click(rectifyBtn);
 
     // Clic Enregistrer sans motif
     const saveBtn = screen.getByRole("button", { name: /Enregistrer/i });
     fireEvent.click(saveBtn);
 
-    expect(screen.getByText(/Le motif de rectification managériale est obligatoire/i)).toBeDefined();
+    expect(screen.getByText(/Indiquez le motif de la correction/i)).toBeDefined();
     expect(timeActions.arbitrateTimeEntry).not.toHaveBeenCalled();
 
     // Saisie du motif
-    const motifInput = screen.getByPlaceholderText(/Motif obligatoire/i);
+    const motifInput = screen.getByLabelText(/^Motif/i);
     fireEvent.change(motifInput, { target: { value: "Heures supplémentaires validées" } });
 
     vi.mocked(timeActions.arbitrateTimeEntry).mockResolvedValue({
@@ -104,16 +110,15 @@ describe("ArbitrageView", () => {
     });
   });
 
-  it("permet de basculer sur l'onglet bourse d'échanges et de valider un swap", async () => {
+  it("montre les échanges sur le même écran et permet de les valider", async () => {
     render(
-      <ArbitrageView
+      <TasksView
         discrepancies={mockDiscrepancies}
         swaps={mockSwaps}
+        leaves={[]}
+        followUp={noFollowUp}
       />
     );
-
-    const swapTab = screen.getByRole("button", { name: /Bourse d'échanges en attente/i });
-    fireEvent.click(swapTab);
 
     expect(screen.getByText("Jean Dupont")).toBeDefined();
     expect(screen.getByText("Sophie Martin")).toBeDefined();
@@ -133,5 +138,26 @@ describe("ArbitrageView", () => {
         approved: true,
       });
     });
+  });
+
+  it("accepte en une fois les heures pointées", async () => {
+    vi.mocked(timeActions.arbitrateTimeEntry).mockResolvedValue({ success: true, data: {} as any });
+    render(<TasksView discrepancies={mockDiscrepancies} swaps={[]} leaves={[]} followUp={noFollowUp} />);
+    fireEvent.click(screen.getByRole("button", { name: "Accepter ces heures" }));
+    await waitFor(() => expect(timeActions.arbitrateTimeEntry).toHaveBeenCalledWith(expect.objectContaining({
+      correctedClockInTime: new Date("2025-06-02T09:02:00Z"), correctedClockOutTime: new Date("2025-06-02T16:15:00Z"),
+      arbitrationReason: "Heures pointées acceptées",
+    })));
+  });
+
+  it("n'invite pas à accepter une fin de service oubliée", () => {
+    render(<TasksView discrepancies={[{ ...mockDiscrepancies[0], rawClockOut: null as any, roundedClockOut: null as any }]} swaps={[]} leaves={[]} followUp={noFollowUp} />);
+    expect(screen.queryByRole("button", { name: "Accepter ces heures" })).toBeNull();
+    expect(screen.getByText(/fin oubliée/)).toBeDefined();
+  });
+
+  it("dit clairement que tout est à jour", () => {
+    render(<TasksView discrepancies={[]} swaps={[]} leaves={[]} followUp={noFollowUp} />);
+    expect(screen.getByText("Tout est à jour.")).toBeDefined();
   });
 });

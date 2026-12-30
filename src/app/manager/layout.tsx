@@ -1,73 +1,38 @@
-import React from "react";
 import Link from "next/link";
-import { getCurrentUser } from "@/lib/auth";
 import { redirect } from "next/navigation";
+import type { ReactNode } from "react";
 import { logout } from "@/actions/auth-actions";
-import { ManagerNav } from "@/components/layout/manager-nav";
+import { ManagerMobileNav, ManagerNav } from "@/components/layout/manager-nav";
+import { getCurrentUser } from "@/lib/auth";
+import { loadDecisions } from "@/lib/manager-tasks";
 
 export const metadata = {
-  title: "Espace Manager - Planning & Pointage HCR",
+  title: "Espace manager - Planning et pointage",
 };
 
-export default async function ManagerLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default async function ManagerLayout({ children }: { children: ReactNode }) {
   const user = await getCurrentUser();
-
-  if (!user || (user.role !== "MANAGER" && user.role !== "SUPER_ADMIN")) {
-    redirect("/login");
-  }
+  if (!user || (user.role !== "MANAGER" && user.role !== "SUPER_ADMIN")) redirect("/login");
+  const { count } = await loadDecisions();
+  const nav = { isAdmin: user.role === "SUPER_ADMIN", pendingCount: count };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
-      {/* Navigation Desktop / Tablette */}
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-30 print:hidden">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between h-16 items-center">
-            {/* Logo et Titre */}
-            <div className="flex items-center gap-6">
-              <Link href="/manager/planning" className="flex items-center gap-2">
-                <span className="text-xl font-black bg-gradient-to-r from-blue-700 to-indigo-800 bg-clip-text text-transparent">
-                  HCR Manager
-                </span>
-                <span className="text-xs px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 font-semibold uppercase tracking-wider">
-                  {user.role}
-                </span>
-              </Link>
-
-              {/* Onglets principaux */}
-              <ManagerNav isAdmin={user.role === "SUPER_ADMIN"} />
-            </div>
-
-            {/* Profil et Déconnexion */}
-            <div className="flex items-center gap-4">
-              <div className="text-right hidden sm:block">
-                <p className="text-sm font-semibold text-slate-900">
-                  {user.firstName} {user.lastName}
-                </p>
-                <p className="text-xs text-slate-500">{user.email}</p>
-              </div>
-
-              <Link href="/salarie/planning" className="text-xs font-semibold text-blue-700 underline">Mon planning</Link>
-              <form action={logout}>
-                <button
-                  type="submit"
-                  className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-red-50 hover:text-red-700 hover:border-red-200 transition-colors"
-                >
-                  Déconnexion
-                </button>
-              </form>
-            </div>
+    <div className="flex min-h-screen flex-col bg-slate-50">
+      <header className="sticky top-0 z-30 hidden border-b border-slate-200 bg-white md:block print:hidden">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 px-4 py-2 lg:px-8">
+          <ManagerNav {...nav} />
+          <div className="flex items-center gap-4 text-sm">
+            <span className="hidden font-semibold text-slate-900 xl:inline">{user.firstName} {user.lastName}</span>
+            <Link href="/salarie/planning" className="font-semibold text-blue-700 underline">Mon planning</Link>
+            <form action={logout}>
+              <button type="submit" className="min-h-11 rounded-lg border border-slate-300 px-3 font-semibold text-slate-700 hover:border-red-200 hover:bg-red-50 hover:text-red-700">Déconnexion</button>
+            </form>
           </div>
         </div>
       </header>
-
-      {/* Contenu principal */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {children}
-      </main>
+      {/* En bas, la place du menu du téléphone */}
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 pb-24 pt-5 md:pb-8 lg:px-8 print:max-w-none print:p-0">{children}</main>
+      <ManagerMobileNav {...nav} />
     </div>
   );
 }

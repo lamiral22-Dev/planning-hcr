@@ -1,21 +1,24 @@
 "use client";
 
-import { useState } from "react";
-import { addDays, format, startOfWeek } from "date-fns";
+import { useRouter } from "next/navigation";
+import { addDays, format, parse } from "date-fns";
 import { fr } from "date-fns/locale";
 import { PlanningGridTable, type PlanningEmployee, type PlanningLeave, type PlanningShift } from "./planning-grid-table";
 import { Button } from "@/components/ui/button";
-import { toAppTime } from "@/lib/time-utils";
 
 interface PlanningQuinzaineViewProps {
+  /** Lundi affiché en premier, yyyy-MM-dd. */
+  periodStart: string;
   shifts: PlanningShift[];
   employees: PlanningEmployee[];
   leaves?: PlanningLeave[];
 }
 
 /** Planning par salarié sur deux semaines, en consultation. Les modifications se font sur la grille du restaurant. */
-export function PlanningQuinzaineView({ shifts, employees, leaves = [] }: PlanningQuinzaineViewProps) {
-  const [startDate, setStartDate] = useState(() => startOfWeek(toAppTime(new Date()), { weekStartsOn: 1 }));
+export function PlanningQuinzaineView({ periodStart, shifts, employees, leaves = [] }: PlanningQuinzaineViewProps) {
+  const router = useRouter();
+  const startDate = parse(periodStart, "yyyy-MM-dd", new Date());
+  const move = (count: number) => router.push(`/manager/planning-salarie?du=${format(addDays(startDate, count), "yyyy-MM-dd")}`);
   const days = Array.from({ length: 14 }, (_, index) => addDays(startDate, index));
 
   return (
@@ -28,8 +31,8 @@ export function PlanningQuinzaineView({ shifts, employees, leaves = [] }: Planni
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 print:hidden">
-          <Button variant="outline" onClick={() => setStartDate(addDays(startDate, -14))}>← Quinzaine précédente</Button>
-          <Button variant="outline" onClick={() => setStartDate(addDays(startDate, 14))}>Quinzaine suivante →</Button>
+          <Button variant="outline" onClick={() => move(-14)}>← Quinzaine précédente</Button>
+          <Button variant="outline" onClick={() => move(14)}>Quinzaine suivante →</Button>
           <Button variant="outline" onClick={() => window.print()}>Imprimer / PDF</Button>
         </div>
       </div>

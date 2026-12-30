@@ -96,7 +96,7 @@ export function EquipeView({ initialUsers, currentUserId, canManage = false }: E
       {/* Barre de filtres */}
       <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-sm flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
         <form onSubmit={handleSearchSubmit} className="flex-1 flex gap-2">
-          <div className="relative flex-1">
+          <div className="relative min-w-0 flex-1">
             <Search className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
             <input
               type="text"
@@ -111,7 +111,7 @@ export function EquipeView({ initialUsers, currentUserId, canManage = false }: E
           </Button>
         </form>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <select
             value={roleFilter}
             onChange={(e) => {

@@ -1,19 +1,19 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { addDays, format } from "date-fns";
-import { assignRestaurantSlot, respondToReplacementRequest, saveRestaurantSlot, toggleRestaurantClosure } from "@/actions/restaurant-planning-actions";
+import { assignRestaurantSlot, duplicateRestaurantWeek, respondToReplacementRequest, saveRestaurantSlot, toggleRestaurantClosure } from "@/actions/restaurant-planning-actions";
 import { prisma } from "@/lib/prisma";
 import * as auth from "@/lib/auth";
 import { toAppTime } from "@/lib/time-utils";
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    restaurantSlot: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
-    restaurantClosure: { findUnique: vi.fn(), create: vi.fn(), delete: vi.fn() },
+    restaurantSlot: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
+    restaurantClosure: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), delete: vi.fn() },
     shiftReplacementRequest: { findFirst: vi.fn(), create: vi.fn() },
-    user: { findFirst: vi.fn() },
-    shift: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
-    auditLog: { create: vi.fn() },
+    user: { findFirst: vi.fn(), findMany: vi.fn() },
+    shift: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), createManyAndReturn: vi.fn() },
+    auditLog: { create: vi.fn(), createMany: vi.fn() },
     leaveRequest: { findMany: vi.fn().mockResolvedValue([]) },
     companySettings: { findUnique: vi.fn().mockResolvedValue(null) },
     $queryRaw: vi.fn(),
@@ -101,7 +101,7 @@ describe("restaurant-planning-actions", () => {
     vi.mocked(prisma.shiftReplacementRequest.findFirst).mockResolvedValue(null);
     vi.mocked(prisma.shiftReplacementRequest.create).mockResolvedValue({ ...occupied, id: "request-1" } as any);
 
-    expect(await assignRestaurantSlot({ slotId: "slot-1", userId: "employee-1", date: day })).toMatchObject({
+    expect(await assignRestaurantSlot({ slotId: "slot-1", userId: "employee-1", date: day, replaceShiftId: "shift-1" })).toMatchObject({
       success: true,
       data: { requestId: "request-1", pending: true },
     });
@@ -126,7 +126,7 @@ describe("restaurant-planning-actions", () => {
       startTime: new Date(`${day}T08:00:00Z`), endTime: new Date(`${day}T11:00:00Z`) };
     vi.mocked(prisma.shift.findMany).mockResolvedValueOnce([draft] as any).mockResolvedValueOnce([]);
     vi.mocked(prisma.shift.update).mockResolvedValue({ ...draft, userId: "employee-1" } as any);
-    expect(await assignRestaurantSlot({ slotId: "slot-1", userId: "employee-1", date: day })).toMatchObject({ success: true });
+    expect(await assignRestaurantSlot({ slotId: "slot-1", userId: "employee-1", date: day, replaceShiftId: "s" })).toMatchObject({ success: true });
     expect(prisma.shiftReplacementRequest.create).not.toHaveBeenCalled();
     expect(prisma.shift.update).toHaveBeenCalledOnce();
   });
@@ -178,5 +178,48 @@ describe("restaurant-planning-actions", () => {
     expect(prisma.restaurantClosure.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ slotId: "slot-1", isClosed: false }),
     }));
+  });
+
+  it("ajoute une deuxième personne sur le même poste sans toucher à la première", async () => {
+    const date = format(addDays(toAppTime(new Date()), 30), "yyyy-MM-dd");
+    vi.mocked(prisma.shift.findMany)
+      .mockResolvedValueOnce([{ id: "s1", userId: "autre", status: "PUBLIE" }] as any).mockResolvedValueOnce([]);
+    vi.mocked(prisma.shift.create).mockResolvedValue({ id: "s2" } as any);
+    expect(await assignRestaurantSlot({ slotId: "slot-1", userId: "employee-1", date })).toMatchObject({ success: true });
+    expect(prisma.shift.create).toHaveBeenCalledOnce();
+    expect(prisma.shift.update).not.toHaveBeenCalled();
+    expect(prisma.shiftReplacementRequest.create).not.toHaveBeenCalled();
+  });
+
+  it("refuse de remplacer un service qui a quitté la case entre-temps", async () => {
+    const date = format(addDays(toAppTime(new Date()), 30), "yyyy-MM-dd");
+    vi.mocked(prisma.shift.findMany).mockResolvedValueOnce([]);
+    expect(await assignRestaurantSlot({ slotId: "slot-1", userId: "employee-1", date, replaceShiftId: "parti" })).toMatchObject({ success: false });
+    expect(prisma.shift.create).not.toHaveBeenCalled();
+  });
+
+  it("duplique toutes les personnes d'un poste et explique ce qui n'est pas recopié", async () => {
+    const slot = { id: "slot-1", startTime: "11:00", endTime: "15:00", closedDays: [], isActive: true, requiredCount: 2 };
+    const at = (day: string, hour: number) => new Date(`${day}T${hour}:00:00Z`);
+    const source = ["a", "b"].map((userId) => ({ userId, slotId: "slot-1", startTime: at("2027-02-02", 10), endTime: at("2027-02-02", 14) }));
+    vi.mocked(prisma.restaurantSlot.findMany).mockResolvedValue([slot] as any);
+    vi.mocked(prisma.restaurantClosure.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.user.findMany).mockResolvedValue([{ id: "a" }, { id: "b" }] as any);
+    vi.mocked(prisma.leaveRequest.findMany).mockResolvedValueOnce([
+      { userId: "b", startDate: new Date("2027-02-09T00:00:00Z"), endDate: new Date("2027-02-09T00:00:00Z"), dayPeriod: "JOURNEE_COMPLETE" },
+    ] as any);
+    // 1re lecture : semaine source ; 2e : services existants, dont une case déjà pourvue le 23
+    vi.mocked(prisma.shift.findMany).mockResolvedValueOnce(source as any)
+      .mockResolvedValueOnce([...source, { userId: "c", slotId: "slot-1", startTime: at("2027-02-23", 10), endTime: at("2027-02-23", 14) }] as any);
+    vi.mocked(prisma.shift.createManyAndReturn).mockImplementation((async ({ data }: any) => data.map((row: any, id: number) => ({ id: String(id), ...row }))) as any);
+
+    expect(await duplicateRestaurantWeek("2027-02-01", "2027-02-08", "2027-02-28")).toMatchObject({
+      success: true, data: { createdCount: 3, skipped: { "congé validé": 1, "case déjà pourvue": 2 } },
+    });
+    const created = vi.mocked(prisma.shift.createManyAndReturn).mock.calls[0][0]!.data as any[];
+    expect(created.map((row) => `${row.userId} ${row.startTime.toISOString()}`)).toEqual([
+      "a 2027-02-09T10:00:00.000Z", "a 2027-02-16T10:00:00.000Z", "b 2027-02-16T10:00:00.000Z",
+    ]);
+    expect(created.every((row) => row.status === "BROUILLON")).toBe(true);
   });
 });

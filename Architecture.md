@@ -4,6 +4,7 @@
 prisma/
   schema.prisma            Modèle de données
   migrations/              Évolutions du schéma, appliquées par `npm run db:deploy`
+  vercel-build.ts          Mise à jour de la base avant la construction sur Vercel
   demo-data.ts             Jeu de démonstration (seed et bouton de réinitialisation)
   create-admin.ts          Création ou dépannage d'un administrateur
 src/
@@ -11,7 +12,7 @@ src/
     (auth)/login           Connexion
     pointage               Écran de la tablette, réservé aux appareils autorisés
     salarie/               Espace personnel sur téléphone : planning, échanges, compte
-    manager/               Planning, vue par salarié, arbitrage, paie, équipe, registre, tablettes
+    manager/               Planning, vue par salarié, à traiter, paie, équipe, registre, tablettes
     api/                   Exports CSV, état de santé, données de démonstration
   actions/                 Actions serveur : seul point d'entrée des modifications
   components/features/     Écrans, rangés par espace

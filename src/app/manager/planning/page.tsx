@@ -20,7 +20,7 @@ export default async function ManagerPlanningPage({ searchParams }: { searchPara
   const [employees, slots, shifts, closures, leaves, approvedCpLeaves] = await Promise.all([
     prisma.user.findMany({
       where: { role: { in: ["SALARIE", "MANAGER"] }, isActive: true },
-      select: { id: true, firstName: true, lastName: true, createdAt: true, cpAdjustment: true },
+      select: { id: true, firstName: true, lastName: true, createdAt: true, cpAdjustment: true, contractWeeklyHours: true },
       orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
     }),
     prisma.restaurantSlot.findMany({
@@ -68,6 +68,7 @@ export default async function ManagerPlanningPage({ searchParams }: { searchPara
       employees={employees.map((employee) => ({
         id: employee.id,
         name: `${employee.firstName} ${employee.lastName}`,
+        contractWeeklyHours: employee.contractWeeklyHours,
         cpTakenDays: (leavesByEmployee.get(employee.id) ?? []).filter((leave) => leave.startDate <= balanceDate)
           .reduce((days, leave) => days + countLeaveDays(leave.startDate, leave.endDate, leave.dayPeriod), 0),
         cpRemainingDays: Math.max(0, remainingLeaveDays(employee.createdAt, employee.cpAdjustment, leavesByEmployee.get(employee.id) ?? [], balanceDate)),

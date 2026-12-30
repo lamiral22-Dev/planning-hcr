@@ -54,7 +54,7 @@ export function ExportsView({ month, year, summary, pendingCount }: ExportsViewP
       {pendingCount > 0 && (
         <AlertBanner variant="warning" title="Export incomplet">
           {pendingCount} pointage{pendingCount > 1 ? "s" : ""} de ce mois {pendingCount > 1 ? "restent" : "reste"} à arbitrer.{" "}
-          <Link href="/manager/arbitrage" className="font-semibold underline">Les traiter avant d&apos;exporter</Link>
+          <Link href="/manager/a-traiter" className="font-semibold underline">Les traiter avant d&apos;exporter</Link>
         </AlertBanner>
       )}
 

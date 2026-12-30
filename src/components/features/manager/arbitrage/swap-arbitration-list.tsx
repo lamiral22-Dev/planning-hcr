@@ -60,14 +60,6 @@ export function SwapArbitrationList({ swaps }: SwapArbitrationListProps) {
     }
   };
 
-  if (swaps.length === 0) {
-    return (
-      <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-slate-500 text-sm">
-        Aucune demande d&apos;échange en attente d&apos;arbitrage managérial.
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-4">
       {actionError && (
@@ -90,7 +82,7 @@ export function SwapArbitrationList({ swaps }: SwapArbitrationListProps) {
                 </span>
               </div>
               <div className="text-xs text-slate-500">
-                Shift du {format(toAppTime(new Date(swap.shiftDate)), "EEEE dd MMMM yyyy", { locale: fr })} ({swap.shiftTime})
+                Service du {format(toAppTime(new Date(swap.shiftDate)), "EEEE dd MMMM yyyy", { locale: fr })} ({swap.shiftTime})
               </div>
               {swap.reason && (
                 <div className="text-xs italic text-slate-600 mt-1">
@@ -134,7 +126,7 @@ export function SwapArbitrationList({ swaps }: SwapArbitrationListProps) {
                   variant="outline"
                   onClick={() => setRejectingId(swap.id)}
                   disabled={isSubmitting}
-                  className="text-red-700 border-red-200 hover:bg-red-50 text-xs"
+                  className="h-11 text-red-700 border-red-200 hover:bg-red-50"
                 >
                   Refuser
                 </Button>
@@ -142,7 +134,7 @@ export function SwapArbitrationList({ swaps }: SwapArbitrationListProps) {
                   size="sm"
                   onClick={() => handleApprove(swap.id)}
                   disabled={isSubmitting}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs"
+                  className="h-11"
                 >
                   Valider l&apos;échange
                 </Button>
