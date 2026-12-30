@@ -12,3 +12,25 @@ body {
   background: var(--background);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* Affichage obligatoire du planning : une semaine par page, en paysage (A4 ou A3 selon l'imprimante). */
+@media print {
+  @page {
+    size: landscape;
+    margin: 8mm;
+  }
+  html,
+  body {
+    background: white;
+  }
+  main {
+    max-width: none !important;
+    padding: 0 !important;
+  }
+  * {
+    box-shadow: none !important;
+  }
+  tr {
+    break-inside: avoid;
+  }
+}

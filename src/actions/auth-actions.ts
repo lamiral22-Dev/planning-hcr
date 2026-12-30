@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import { isDemoModeEnabled } from "@/lib/demo-mode";
 import { hashPassword, verifyPassword } from "@/lib/password";
-import { ChangePasswordSchema, CredentialsSchema, EmailSchema } from "@/schemas/validations";
+import { ChangePasswordSchema, NewPinSchema, CredentialsSchema, EmailSchema } from "@/schemas/validations";
 import { closeSession, getCurrentUser, openSession } from "@/lib/auth";
 
 export async function quickLoginByEmail(email: string) {
@@ -113,5 +113,22 @@ export async function changeOwnPassword(input: {
     }),
   ]);
   await openSession({ id: user.id, passwordHash });
+  return { success: true };
+}
+
+/** Choix de son propre code pour la tablette de pointage. */
+export async function changeOwnPin(pin: string): Promise<{ success: boolean; error?: string }> {
+  const user = await getCurrentUser();
+  if (!user) return { success: false, error: "Votre session a expiré. Reconnectez-vous." };
+  const validation = NewPinSchema.safeParse(pin);
+  if (!validation.success) return { success: false, error: validation.error.issues[0].message };
+
+  await prisma.$transaction([
+    prisma.user.update({
+      where: { id: user.id },
+      data: { pinHash: hashPassword(validation.data), pinFailedAttempts: 0, pinLockedUntil: null },
+    }),
+    prisma.auditLog.create({ data: { action: "PIN_CHANGED", tableName: "User", recordId: user.id, userId: user.id } }),
+  ]);
   return { success: true };
 }

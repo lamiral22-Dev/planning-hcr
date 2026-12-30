@@ -3,7 +3,8 @@
 import React, { useState } from "react";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { toggleUserActiveStatus, type UserListItem } from "@/actions/user-actions";
+import { toggleUserActiveStatus } from "@/actions/user-actions";
+import type { UserListItem } from "@/lib/user-list";
 import { AlertTriangle, CheckCircle } from "lucide-react";
 
 interface UserDeactivateDialogProps {

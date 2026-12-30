@@ -14,7 +14,7 @@ export function fromAppTime(date: Date): Date {
 
 export const INVALID_SHIFT_TIME_MESSAGE = "L'heure de fin doit être postérieure à l'heure de début.";
 
-export function isOvernightTime(start: string, end: string): boolean {
+function isOvernightTime(start: string, end: string): boolean {
   return start > "17:00" && end < "05:00" && end < start;
 }
 

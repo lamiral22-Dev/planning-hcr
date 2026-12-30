@@ -1,7 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
-  createShift,
   updateShift,
   acknowledgePlanning,
   refuseDerogation,
@@ -114,105 +113,24 @@ describe("shift-actions.ts", () => {
     });
   });
 
-  describe("RBAC", () => {
-    it("refuse la création de shift à un salarié non-manager", async () => {
-      vi.spyOn(auth, "requireUserWithRoles").mockRejectedValue(
-        new Error("FORBIDDEN: Privilèges insuffisants")
-      );
-
-      const res = await createShift({
-        userId: "target-user",
-        startTime: new Date("2025-06-01T08:00:00Z"),
-        endTime: new Date("2025-06-01T16:00:00Z"),
-        status: "PUBLIE",
-        isLateModification: false,
-        planningVersion: 1,
-      });
-
-      expect(res.success).toBe(false);
-      if (!res.success) {
-        expect(res.error).toContain("FORBIDDEN");
-      }
+  describe("Modification d'un service", () => {
+    it("refuse la modification à un salarié", async () => {
+      vi.spyOn(auth, "requireUserWithRoles").mockRejectedValue(new Error("FORBIDDEN: Privilèges insuffisants"));
+      expect((await updateShift("shift-1", {})).success).toBe(false);
+      expect(prisma.shift.update).not.toHaveBeenCalled();
     });
-  });
 
-  describe("Garde-fous HCR à la planification", () => {
-    it("bloque la création d'un shift violant les 11h de repos quotidien", async () => {
-      vi.spyOn(auth, "requireUserWithRoles").mockResolvedValue({
-        id: "manager-1",
-        email: "mgr@test.com",
-        role: "MANAGER",
-        firstName: "Marc",
-        lastName: "Manager",
-      });
-
-      // Shift existant se terminant à 23h00 le 01/06
+    it("bloque un horaire qui ne respecte plus les 11 h de repos", async () => {
+      vi.spyOn(auth, "requireUserWithRoles").mockResolvedValue({ id: "m", email: "m@test.com", role: "MANAGER", firstName: "M", lastName: "M" });
+      vi.mocked(prisma.shift.findUnique).mockResolvedValue({
+        id: "s2", userId: "u", slotId: null, status: "PUBLIE", planningVersion: 1,
+        startTime: new Date("2025-06-02T12:00:00Z"), endTime: new Date("2025-06-02T15:00:00Z"),
+      } as any);
       vi.mocked(prisma.shift.findMany).mockResolvedValue([
-        {
-          id: "shift-1",
-          userId: "user-1",
-          startTime: new Date("2025-06-01T15:00:00Z"),
-          endTime: new Date("2025-06-01T23:00:00Z"),
-        } as any,
+        { id: "s1", startTime: new Date("2025-06-01T16:00:00Z"), endTime: new Date("2025-06-01T20:00:00Z") } as any,
       ]);
-
-      // Nouveau shift commençant à 07h00 le 02/06 (8h d'intervalle < 11h)
-      const res = await createShift({
-        userId: "user-1",
-        startTime: new Date("2025-06-02T07:00:00Z"),
-        endTime: new Date("2025-06-02T15:00:00Z"),
-        status: "PUBLIE",
-        isLateModification: false,
-        planningVersion: 1,
-      });
-
-      expect(res.success).toBe(false);
-      if (!res.success) {
-        expect(res.code).toBe("DAILY_REST_VIOLATION");
-      }
-    });
-
-    it("bascule automatiquement le statut en EN_ATTENTE_DEROGATION si planification à moins de 8 jours", async () => {
-      vi.spyOn(auth, "requireUserWithRoles").mockResolvedValue({
-        id: "manager-1",
-        email: "mgr@test.com",
-        role: "MANAGER",
-        firstName: "Marc",
-        lastName: "Manager",
-      });
-
-      vi.mocked(prisma.shift.findMany).mockResolvedValue([]);
-
-      // Shift prévu dans 2 jours (J+2 < 8)
-      const now = new Date();
-      const inTwoDays = new Date(now.getTime() + 2 * 24 * 60 * 60 * 1000);
-      const shiftEnd = new Date(inTwoDays.getTime() + 7 * 60 * 60 * 1000);
-
-      vi.mocked(prisma.shift.create as any).mockImplementation(async ({ data }: any) => {
-        return { id: "created-shift-id", ...data };
-      });
-
-      const res = await createShift({
-        userId: "user-1",
-        startTime: inTwoDays,
-        endTime: shiftEnd,
-        status: "PUBLIE",
-        isLateModification: false,
-        planningVersion: 1,
-      });
-
-      expect(res.success).toBe(true);
-      if (res.success) {
-        expect((res.data as any).status).toBe("EN_ATTENTE_DEROGATION");
-        expect((res.data as any).isLateModification).toBe(true);
-      }
-      expect(prisma.auditLog.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            action: "SHIFT_CREATED",
-          }),
-        })
-      );
+      expect(await updateShift("s2", { startTime: new Date("2025-06-02T06:00:00Z") })).toMatchObject({ success: false, code: "DAILY_REST_VIOLATION" });
+      expect(prisma.shift.update).not.toHaveBeenCalled();
     });
 
     it("met à jour un shift et conserve l'ancien état dans AuditLog", async () => {

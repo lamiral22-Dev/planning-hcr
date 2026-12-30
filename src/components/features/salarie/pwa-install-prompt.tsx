@@ -88,7 +88,7 @@ export function PwaInstallPrompt() {
           <p className="text-xs text-slate-400">
             {isIos
               ? 'Appuyez sur Partager ⎋ puis "Sur l\'écran d\'accueil ⊕" pour une expérience plein écran.'
-              : "Ajoutez l&apos;application sur votre écran d&apos;accueil pour pointer en 1 clic."}
+              : "Ajoutez l'application sur votre écran d'accueil pour consulter votre planning."}
           </p>
         </div>
       </div>

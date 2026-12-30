@@ -24,14 +24,13 @@ export default async function ManagerEmployeePlanningPage() {
 
   return (
     <PlanningQuinzaineView
-      readOnly
       employees={employees.map((employee) => ({
         id: employee.id,
         name: `${employee.firstName} ${employee.lastName}`,
         role: "Salarié HCR",
         isActive: employee.isActive,
       }))}
-      initialShifts={shifts.map((shift) => ({
+      shifts={shifts.map((shift) => ({
         ...shift,
         startTime: shift.startTime.toISOString(),
         endTime: shift.endTime.toISOString(),

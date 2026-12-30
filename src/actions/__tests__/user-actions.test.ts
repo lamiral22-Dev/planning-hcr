@@ -44,6 +44,9 @@ describe("user-actions", () => {
     contractWeeklyHours: 35.0,
     cpAdjustment: 0,
     isActive: true,
+    pinHash: null,
+    pinFailedAttempts: 0,
+    pinLockedUntil: null,
     createdAt: new Date(),
     updatedAt: new Date(),
   };
@@ -173,6 +176,24 @@ describe("user-actions", () => {
       const { data } = vi.mocked(prisma.user.create).mock.calls[0][0];
       expect(data.passwordHash).not.toContain("provisoire1");
       expect(verifyPassword("provisoire1", data.passwordHash)).toBe(true);
+    });
+
+    it("enregistre un code tablette haché, sans jamais le renvoyer ni le journaliser", async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
+      vi.mocked(prisma.user.create).mockResolvedValue({ ...mockEmployee, pinHash: "sel:hachage" });
+      const result = await createUser({ ...input, pin: "2580" });
+      const { data } = vi.mocked(prisma.user.create).mock.calls[0][0];
+      expect(verifyPassword("2580", data.pinHash as string)).toBe(true);
+      expect(result).toMatchObject({ success: true, data: { hasPin: true } });
+      expect(JSON.stringify([result, vi.mocked(prisma.auditLog.create).mock.calls])).not.toContain("sel:hachage");
+      expect((await createUser({ ...input, pin: "1234" })).success).toBe(false);
+    });
+
+    it("débloque la personne quand un administrateur change son code", async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValue(mockEmployee);
+      vi.mocked(prisma.user.update).mockResolvedValue(mockEmployee);
+      await updateUser({ id: "sal-1", pin: "2580" });
+      expect(vi.mocked(prisma.user.update).mock.calls[0][0].data).toMatchObject({ pinFailedAttempts: 0, pinLockedUntil: null });
     });
 
     it("exige un mot de passe d'au moins huit caractères", async () => {

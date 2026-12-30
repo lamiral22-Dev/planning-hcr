@@ -3,13 +3,11 @@
 import React, { useState } from "react";
 import { ContradictoryTable, type DiscrepancyItem } from "./contradictory-table";
 import { SwapArbitrationList, type PendingSwapItem } from "./swap-arbitration-list";
-import { Skeleton } from "@/components/ui/skeleton";
 import { LeaveArbitration } from "./leave-arbitration";
 
 interface ArbitrageViewProps {
   discrepancies: DiscrepancyItem[];
   swaps: PendingSwapItem[];
-  isLoading?: boolean;
   refusals?: { id: string; employee: string; refused: string; restored: string | null; comment: string | null }[];
   leaves?: { id: string; type: string; dayPeriod?: string; employee: string; startDate: string; endDate: string; reason: string | null }[];
 }
@@ -17,20 +15,10 @@ interface ArbitrageViewProps {
 export function ArbitrageView({
   discrepancies,
   swaps,
-  isLoading = false,
   leaves = [],
   refusals = [],
 }: ArbitrageViewProps) {
   const [activeTab, setActiveTab] = useState<"discrepancies" | "swaps">("discrepancies");
-
-  if (isLoading) {
-    return (
-      <div className="space-y-6">
-        <Skeleton className="h-10 w-64 rounded-lg" />
-        <Skeleton className="h-80 w-full rounded-xl" />
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6">

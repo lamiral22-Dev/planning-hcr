@@ -4,8 +4,8 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "HCR Planning & Pointage",
     short_name: "HCR Planning",
-    description: "Application mobile de gestion des plannings et pointages conforme HCR",
-    start_url: "/salarie/planning",
+    description: "Planning, échanges, congés et pointage de l'équipe",
+    start_url: "/",
     display: "standalone",
     background_color: "#ffffff",
     theme_color: "#0f172a",

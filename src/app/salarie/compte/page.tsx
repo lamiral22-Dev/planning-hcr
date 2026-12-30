@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { ChangePasswordForm } from "@/components/features/auth/change-password-form";
+import { ChangePinForm } from "@/components/features/auth/change-pin-form";
 import { getCurrentUser } from "@/lib/auth";
 
 export default async function ComptePage() {
@@ -11,6 +12,7 @@ export default async function ComptePage() {
         <h1 className="text-2xl font-black tracking-tight text-gray-900">Mon compte</h1>
         <p className="text-sm text-gray-600">{user.firstName} {user.lastName} · {user.email}</p>
       </div>
+      <ChangePinForm />
       <ChangePasswordForm />
     </div>
   );

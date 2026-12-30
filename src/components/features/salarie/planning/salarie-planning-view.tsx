@@ -1,13 +1,12 @@
 "use client";
 
 import React, { useState, useTransition } from "react";
-import { ClockWidget, type ClockWidgetProps } from "@/components/features/salarie/time-tracking/clock-widget";
+import { ClockingStatus, type ClockingStatusProps } from "./clocking-status";
 import { SalarieShiftCard } from "./salarie-shift-card";
 import { AcknowledgmentBanner } from "./acknowledgment-banner";
 import { DerogationModal } from "./derogation-modal";
 import { PwaInstallPrompt } from "@/components/features/salarie/pwa-install-prompt";
 import { AlertBanner } from "@/components/ui/alert-banner";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { acknowledgePlanning, acceptDerogation, refuseDerogation } from "@/actions/shift-actions";
 import { respondToReplacementRequest } from "@/actions/restaurant-planning-actions";
@@ -36,8 +35,7 @@ export interface SalarieShiftData {
 export interface SalariePlanningViewProps {
   shifts: SalarieShiftData[];
   employeeName?: string;
-  clocking?: ClockWidgetProps;
-  isLoading?: boolean;
+  clocking?: ClockingStatusProps;
   replacementRequests?: { id: string; proposedEmployee: string; startTime: Date; endTime: Date }[];
   leaves?: { id: string; type: string; status: string; startDate: string; endDate: string; dayPeriod?: string }[];
   cpBalance?: { hireDate: string; adjustment: number };
@@ -47,7 +45,6 @@ export function SalariePlanningView({
   shifts,
   employeeName,
   clocking,
-  isLoading,
   replacementRequests = [],
   leaves = [],
   cpBalance,
@@ -156,16 +153,6 @@ export function SalariePlanningView({
     });
   };
 
-  if (isLoading) {
-    return (
-      <div className="flex flex-col gap-4 p-4 max-w-lg mx-auto">
-        <Skeleton className="h-44 w-full rounded-2xl" />
-        <Skeleton className="h-28 w-full rounded-2xl" />
-        <Skeleton className="h-28 w-full rounded-2xl" />
-      </div>
-    );
-  }
-
   return (
     <div className="flex flex-col gap-5 p-4 max-w-lg mx-auto pb-16">
       {/* Bannière non-intrusive d'installation PWA */}
@@ -184,8 +171,8 @@ export function SalariePlanningView({
         </div>
       </div>
 
-      {/* Widget de pointage de service */}
-      <ClockWidget {...clocking} />
+      {/* État du pointage, qui se fait sur la tablette */}
+      <ClockingStatus {...clocking} />
 
       <Button className="w-full min-h-14 text-base font-bold" onClick={() => setLeaveOpen(true)}>
         Demander un CP / RTT / Repos

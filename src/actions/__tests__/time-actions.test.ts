@@ -1,8 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
-  clockIn,
-  clockOut,
   recordOperationalStatus,
   recordMissedClockIn,
   arbitrateTimeEntry,
@@ -36,107 +34,6 @@ vi.mock("@/lib/prisma", () => ({
 describe("time-actions.ts", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-  });
-
-  describe("pointage du salarié", () => {
-    const HOUR = 3_600_000;
-    const shiftAround = (startOffset: number, endOffset: number, data = {}) => ({
-      id: "shift-1", userId: "sal-1", status: "PUBLIE",
-      startTime: new Date(Date.now() + startOffset * HOUR), endTime: new Date(Date.now() + endOffset * HOUR), ...data,
-    }) as any;
-    const openEntry = (startOffset: number, shift: any) => ({
-      id: "entry-1", userId: "sal-1", shiftId: shift?.id ?? null, shift,
-      clockInTime: new Date(Date.now() + startOffset * HOUR), rawClockOutTime: null, arbitratedAt: null,
-    }) as any;
-
-    beforeEach(() => {
-      vi.spyOn(auth, "getCurrentUser").mockResolvedValue({
-        id: "sal-1", email: "sal@test.com", role: "SALARIE", firstName: "Lucas", lastName: "Chef",
-      });
-      vi.mocked(prisma.shift.findMany).mockResolvedValue([]);
-      vi.mocked(prisma.timeEntry.findMany).mockResolvedValue([]);
-      vi.mocked(prisma.timeEntry.create as any).mockImplementation(async ({ data }: any) => ({ id: "entry-1", ...data }));
-      vi.mocked(prisma.timeEntry.update as any).mockImplementation(async ({ data }: any) => ({ id: "entry-1", ...data }));
-    });
-
-    it("rattache le service du moment et horodate côté serveur", async () => {
-      vi.mocked(prisma.shift.findMany).mockResolvedValue([shiftAround(0.1, 4)]);
-      const before = Date.now();
-      expect(await clockIn()).toMatchObject({ success: true, data: { shiftId: "shift-1", userId: "sal-1" } });
-      const { data } = vi.mocked(prisma.timeEntry.create).mock.calls[0][0] as any;
-      expect(data.clockInTime.getTime()).toBeGreaterThanOrEqual(before);
-      expect(prisma.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ action: "CLOCK_IN" }) }));
-    });
-
-    it("ne recherche que les services publiés du salarié connecté", async () => {
-      await clockIn();
-      expect(prisma.shift.findMany).toHaveBeenCalledWith(expect.objectContaining({
-        where: expect.objectContaining({ userId: "sal-1", status: "PUBLIE" }),
-      }));
-    });
-
-    it("refuse un deuxième pointage ouvert", async () => {
-      vi.mocked(prisma.timeEntry.findMany).mockResolvedValue([openEntry(-1, null)]);
-      expect(await clockIn()).toMatchObject({ success: false, code: "ALREADY_OPEN" });
-      expect(prisma.timeEntry.create).not.toHaveBeenCalled();
-    });
-
-    it("laisse pointer malgré une fin de service oubliée la veille", async () => {
-      vi.mocked(prisma.timeEntry.findMany).mockResolvedValue([openEntry(-20, null)]);
-      expect(await clockIn()).toMatchObject({ success: true });
-    });
-
-    it("enregistre un travail non prévu sans le rattacher à un service futur", async () => {
-      vi.mocked(prisma.shift.findMany).mockResolvedValue([shiftAround(5, 9)]);
-      expect(await clockIn()).toMatchObject({ success: true, data: { shiftId: null } });
-    });
-
-    it("clôture sans motif un service conforme, même si un autre service suit le lendemain", async () => {
-      const shift = shiftAround(-4, -0.05);
-      vi.mocked(prisma.timeEntry.findUnique).mockResolvedValue(openEntry(-4, shift));
-      vi.mocked(prisma.shift.findMany).mockResolvedValue([shift, shiftAround(20, 24, { id: "shift-2" })]);
-      expect(await clockOut({ timeEntryId: "entry-1" })).toMatchObject({ success: true, data: { qualification: "CONFORME" } });
-    });
-
-    it("pointe en une fois deux services qui se suivent", async () => {
-      const prep = shiftAround(-7, -4);
-      vi.mocked(prisma.timeEntry.findUnique).mockResolvedValue(openEntry(-7, prep));
-      vi.mocked(prisma.shift.findMany).mockResolvedValue([prep, shiftAround(-4, 0, { id: "midi" })]);
-      expect(await clockOut({ timeEntryId: "entry-1" })).toMatchObject({ success: true, data: { qualification: "CONFORME" } });
-    });
-
-    it("exige un motif puis signale l'écart au manager", async () => {
-      const shift = shiftAround(-6, -2);
-      vi.mocked(prisma.timeEntry.findUnique).mockResolvedValue(openEntry(-6, shift));
-      vi.mocked(prisma.shift.findMany).mockResolvedValue([shift]);
-      expect(await clockOut({ timeEntryId: "entry-1", discrepancyReason: "  " })).toMatchObject({ success: false, code: "REASON_REQUIRED" });
-      expect(prisma.timeEntry.update).not.toHaveBeenCalled();
-      expect(await clockOut({ timeEntryId: "entry-1", discrepancyReason: "Coup de feu" })).toMatchObject({
-        success: true, data: { qualification: "HEURES_MODIFIEES", discrepancyReason: "Coup de feu", roundedClockOutTime: expect.any(Date) },
-      });
-    });
-
-    it("qualifie en retard une arrivée tardive", async () => {
-      const shift = shiftAround(-4, 0);
-      vi.mocked(prisma.timeEntry.findUnique).mockResolvedValue(openEntry(-3.4, shift));
-      vi.mocked(prisma.shift.findMany).mockResolvedValue([shift]);
-      expect(await clockOut({ timeEntryId: "entry-1", discrepancyReason: "Bus" })).toMatchObject({ success: true, data: { qualification: "RETARD" } });
-    });
-
-    it("renvoie au manager une fin de service oubliée", async () => {
-      vi.mocked(prisma.timeEntry.findUnique).mockResolvedValue(openEntry(-20, null));
-      expect(await clockOut({ timeEntryId: "entry-1", discrepancyReason: "Oubli" })).toMatchObject({ success: false, code: "FORGOTTEN_CLOCK_OUT" });
-      expect(prisma.timeEntry.update).not.toHaveBeenCalled();
-    });
-
-    it("refuse de clôturer deux fois, ou pour quelqu'un d'autre", async () => {
-      vi.mocked(prisma.timeEntry.findUnique).mockResolvedValue({ ...openEntry(-4, null), rawClockOutTime: new Date() });
-      expect(await clockOut({ timeEntryId: "entry-1" })).toMatchObject({ success: false, code: "ALREADY_CLOSED" });
-      vi.mocked(prisma.timeEntry.findUnique).mockResolvedValue({ ...openEntry(-4, null), userId: "autre" });
-      expect(await clockOut({ timeEntryId: "entry-1" })).toMatchObject({ success: false, code: "FORBIDDEN" });
-      expect((await clockOut({ timeEntryId: "" })).success).toBe(false);
-      expect(prisma.timeEntry.update).not.toHaveBeenCalled();
-    });
   });
 
   describe("recordOperationalStatus", () => {

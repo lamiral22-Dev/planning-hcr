@@ -180,6 +180,15 @@ export function PlanningRestaurantView({ weekStart, employees, slots, shifts, cl
     });
   };
 
+  // La feuille affichée au restaurant doit correspondre à ce que les salariés ont reçu.
+  const printWeek = () => {
+    if (draftCount > 0) {
+      setFeedback(`Publiez d'abord la semaine : ${draftCount} brouillon${draftCount > 1 ? "s ne sont pas communiqués" : " n'est pas communiqué"} aux salariés.`);
+      return;
+    }
+    window.print();
+  };
+
   const publishWeek = (week: Date) => {
     const start = fromAppTime(week);
     const end = new Date(fromAppTime(addDays(week, 7)).getTime() - 1);
@@ -257,18 +266,22 @@ export function PlanningRestaurantView({ weekStart, employees, slots, shifts, cl
     <div className="space-y-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-black tracking-tight text-slate-900">Planning Restaurant</h1>
-        <div className="flex flex-wrap items-center gap-2">
+        <p className="hidden text-lg font-bold print:block">
+          Semaine {getISOWeek(center)} · du {format(center, "d MMMM", { locale: fr })} au {format(addDays(center, 6), "d MMMM yyyy", { locale: fr })}
+        </p>
+        <div className="flex flex-wrap items-center gap-2 print:hidden">
           <Button variant="outline" onClick={() => navigateWeek(startOfWeek(toAppTime(new Date()), { weekStartsOn: 1 }))}>Aujourd&apos;hui</Button>
           <Button variant="outline" onClick={() => navigateWeek(addWeeks(center, -1))}>← Semaine précédente</Button>
           <span className="text-sm font-semibold">Semaine {getISOWeek(center)} ({format(center, "d MMM", { locale: fr })} - {format(addDays(center, 6), "d MMM", { locale: fr })})</span>
           <Button variant="outline" onClick={() => navigateWeek(addWeeks(center, 1))}>Semaine suivante →</Button>
           <Button onClick={() => { setSourceWeek(weekStart); setDuplicateOpen(true); }}>Dupliquer sur une période</Button>
+          <Button variant="outline" onClick={printWeek}>Imprimer / PDF</Button>
         </div>
       </header>
 
-      {feedback && <div role="status" className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm text-slate-700">{feedback}</div>}
+      {feedback && <div role="status" className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm text-slate-700 print:hidden">{feedback}</div>}
       {weekShifts.length > 0 && (
-        <p className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm text-slate-700">
+        <p className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm text-slate-700 print:hidden">
           Cette semaine : {draftCount} brouillon{draftCount > 1 ? "s" : ""} à publier · {waitingCount} accord{waitingCount > 1 ? "s" : ""} attendu{waitingCount > 1 ? "s" : ""} ·{" "}
           {unsignedNames.length ? <>planning non signé par <strong>{unsignedNames.join(", ")}</strong></> : "aucune signature manquante"}
         </p>
@@ -277,20 +290,18 @@ export function PlanningRestaurantView({ weekStart, employees, slots, shifts, cl
       {slots.length === 0 && <div className="rounded-lg border border-dashed bg-white p-6 text-slate-600">Aucune ligne de créneau configurée. Utilisez « + Ajouter une ligne de créneau » pour commencer.</div>}
 
       <div className="rounded-lg border bg-white shadow-sm">
-        <table className="w-full table-fixed border-collapse text-xs">
+        <table className="w-full table-fixed border-collapse text-xs print:text-base">
           <colgroup>
-            <col className="w-16 sm:w-24" />
             <col className="w-24 sm:w-32" />
             {days.map((day) => <col key={dateKey(day)} />)}
           </colgroup>
           <thead className="sticky top-0 z-20 bg-slate-50">
             <tr>
-              <th className="border p-1 text-center" rowSpan={2}>Shift</th>
               <th className="border p-1 text-center" rowSpan={2}>Poste · horaire fixe</th>
                 <th className="border bg-slate-100 p-1" colSpan={7}>
                   <div className="flex items-center justify-center gap-3">
                     <span className="font-bold">S{String(getISOWeek(center)).padStart(2, "0")}</span>
-                    <Button disabled={pending} className="h-7 px-2 text-[10px]" onClick={() => publishWeek(center)}>Publier cette semaine</Button>
+                    <Button disabled={pending} className="h-7 px-2 text-xs print:hidden" onClick={() => publishWeek(center)}>Publier cette semaine</Button>
                   </div>
                 </th>
             </tr>
@@ -306,9 +317,8 @@ export function PlanningRestaurantView({ weekStart, employees, slots, shifts, cl
             </tr>
           </thead>
           <tbody>
-            <tr className="bg-blue-50">
-              <th className="border bg-blue-50 p-1 text-center">Salariés</th>
-              <td className="border bg-blue-50 p-1 text-center text-slate-500">Glisser ou sélectionner</td>
+            <tr className="bg-blue-50 print:hidden">
+              <th className="border bg-blue-50 p-1 text-center">Salariés<span className="block font-normal text-slate-500">Glisser ou sélectionner</span></th>
               <td colSpan={days.length} className="border p-2">
                 <div className="flex min-w-0 flex-wrap gap-2">
                   {employees.map((employee) => (
@@ -328,13 +338,10 @@ export function PlanningRestaurantView({ weekStart, employees, slots, shifts, cl
             </tr>
             {slots.map((slot) => (
               <tr key={slot.id} className="h-16">
-                <th className="border bg-white p-1 text-center font-bold text-slate-500">
-                  Shift
-                </th>
                 <th className="border bg-white p-1 text-center break-words">
                   <div className="font-bold text-slate-900">{slot.name}</div>
                   <div className="text-slate-500">{slot.startTime}–{slot.endTime}</div>
-                  <button type="button" className="mt-1 text-[10px] font-medium text-blue-700 underline" onClick={() => setEditingSlot(slot)}>Modifier le poste</button>
+                  <button type="button" className="mt-1 text-[10px] font-medium text-blue-700 underline print:hidden" onClick={() => setEditingSlot(slot)}>Modifier le poste</button>
                 </th>
                 {days.map((day) => {
                   const key = dateKey(day);
@@ -368,26 +375,27 @@ export function PlanningRestaurantView({ weekStart, employees, slots, shifts, cl
                       }}
                     >
                       {closed
-                        ? <button type="button" aria-label={`Rouvrir ${slot.name} le ${format(day, "dd/MM")}`} onClick={(event) => { event.stopPropagation(); toggleClosed(slot, day); }} className="text-xl font-black text-slate-400">X</button>
+                        ? <button type="button" aria-label={`Rouvrir ${slot.name} le ${format(day, "dd/MM")}`} onClick={(event) => { event.stopPropagation(); toggleClosed(slot, day); }} className="text-xl font-black text-slate-400 print:text-sm">X</button>
                         : assigned
                           ? <div className="flex cursor-pointer flex-col items-center gap-1">
                               <span className="font-bold text-slate-900">{employee?.name ?? "Salarié inactif"}</span>
-                              <span className="text-[10px] text-slate-500">{format(toAppTime(new Date(assigned.startTime)), "HH:mm")}–{format(toAppTime(new Date(assigned.endTime)), "HH:mm")}</span>
-                              <span className="flex flex-wrap justify-center gap-1">
+                              <span className="text-[10px] text-slate-500 print:text-sm print:text-black">{format(toAppTime(new Date(assigned.startTime)), "HH:mm")}–{format(toAppTime(new Date(assigned.endTime)), "HH:mm")}</span>
+                              <span className="flex flex-wrap justify-center gap-1 print:hidden">
                                 <ShiftStatusLabel shift={assigned} />
                                 {assigned.pendingReplacements.length > 0 && <CellAlert label="Remplacement : accord attendu" />}
                                 {dailyRestViolation && <CellAlert label="Repos < 11h" />}
                                 {weeklyHours > HCR_RULES.MAX_WEEKLY_HOURS && <CellAlert label="> 48h/sem" />}
                               </span>
                             </div>
-                          : <button type="button" aria-label={`Affecter ou fermer ${slot.name} le ${format(day, "dd/MM")}`} className="min-h-12 w-full text-slate-300">{selectedEmployee ? "Affecter" : "＋ / X"}</button>}
+                          : <button type="button" aria-label={`Affecter ou fermer ${slot.name} le ${format(day, "dd/MM")}`} className="min-h-12 w-full text-slate-300 print:hidden">{selectedEmployee ? "Affecter" : "＋ / X"}</button>}
                     </td>
                   );
                 })}
               </tr>
             ))}
-            <tr>
-              <th colSpan={2} className="border bg-slate-50 p-2">Absences &amp; Congés</th>
+            {/* Les absences sont personnelles : elles ne figurent pas sur la feuille affichée. */}
+            <tr className="print:hidden">
+              <th className="border bg-slate-50 p-2">Absences &amp; Congés</th>
               {days.map((day) => <td key={dateKey(day)} className="border bg-slate-50 p-1 align-top">
                 {leaves.filter((leave) => leave.startDate <= dateKey(day) && leave.endDate >= dateKey(day)).map((leave) =>
                   <div key={leave.id} className={`mb-1 rounded p-1 font-semibold ${leave.status === "APPROUVE" ? "bg-emerald-100 text-emerald-900" : "bg-orange-100 text-orange-900"}`}>
@@ -396,8 +404,8 @@ export function PlanningRestaurantView({ weekStart, employees, slots, shifts, cl
                 )}
               </td>)}
             </tr>
-            <tr>
-              <td colSpan={2} className="border bg-white p-2">
+            <tr className="print:hidden">
+              <td className="border bg-white p-2">
                 <Button variant="outline" className="h-auto w-full whitespace-normal" onClick={() => setEditingSlot({ id: "", name: "", startTime: "11:00", endTime: "15:00", closedDays: [] })}>+ Ajouter une ligne de créneau</Button>
               </td>
               <td colSpan={days.length} className="border bg-white" />
@@ -422,14 +430,14 @@ export function PlanningRestaurantView({ weekStart, employees, slots, shifts, cl
         return day >= weekStart && day <= dateKey(addDays(center, 6)) &&
           !slots.some((slot) => slot.id === shift.slotId);
       }).map((shift) => (
-        <div key={shift.id} className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">
+        <div key={shift.id} className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm print:hidden">
           Shift sans créneau actif : {employeeById.get(shift.userId)?.name ?? "Salarié inactif"} ·{" "}
           {format(toAppTime(new Date(shift.startTime)), "dd/MM HH:mm")}–{format(toAppTime(new Date(shift.endTime)), "dd/MM HH:mm")}
           {" "}<button type="button" className="font-semibold underline" onClick={() => setEditingShift(shift)}>Modifier</button>
         </div>
       ))}
 
-      <div className="rounded-lg border bg-white shadow-sm">
+      <div className="rounded-lg border bg-white shadow-sm print:hidden">
         <table className="w-full table-fixed border-collapse text-xs">
           <thead><tr className="bg-slate-100">
             <th className="border p-2 text-left">Récap salarié</th>

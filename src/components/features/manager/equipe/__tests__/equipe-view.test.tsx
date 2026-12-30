@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import React from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { EquipeView } from "../equipe-view";
-import type { UserListItem } from "@/actions/user-actions";
+import type { UserListItem } from "@/lib/user-list";
 
 vi.mock("@/actions/user-actions", () => ({
   getUsers: vi.fn().mockResolvedValue({ success: true, data: [] }),
@@ -23,6 +23,7 @@ describe("EquipeView", () => {
       contractWeeklyHours: 35.0,
       cpAdjustment: 0,
       isActive: true,
+      hasPin: false,
       createdAt: new Date(),
       updatedAt: new Date(),
     },
@@ -36,6 +37,7 @@ describe("EquipeView", () => {
       contractWeeklyHours: 39.0,
       cpAdjustment: 0,
       isActive: false,
+      hasPin: false,
       createdAt: new Date(),
       updatedAt: new Date(),
     },
@@ -83,6 +85,7 @@ describe("EquipeView", () => {
         contractWeeklyHours: 39.0,
         cpAdjustment: 0,
         isActive: true,
+      hasPin: false,
         createdAt: new Date(),
         updatedAt: new Date(),
       },

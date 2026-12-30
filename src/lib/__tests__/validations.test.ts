@@ -3,8 +3,7 @@ import {
   ShiftSchema,
   ArbitrateTimeEntrySchema,
   SwapRequestSchema,
-  CompanySettingsSchema,
-  MasterTemplateSchema,
+  RestaurantSlotSchema,
 } from "@/schemas/validations";
 import { shiftDatesForDay } from "@/lib/time-utils";
 
@@ -21,14 +20,14 @@ describe("Validations Zod", () => {
     });
 
     describe("Horaires des créneaux", () => {
-      const template = { name: "Soir", weekNumber: 1, dayOfWeek: 1 };
+      const template = { name: "Soir", closedDays: [] };
       it.each([
         ["17:30", "15:00"], ["17:00", "04:59"], ["17:01", "05:00"], ["12:00", "12:00"],
       ])("rejette %s - %s", (startTime, endTime) => {
-        expect(MasterTemplateSchema.safeParse({ ...template, startTime, endTime }).success).toBe(false);
+        expect(RestaurantSlotSchema.safeParse({ ...template, startTime, endTime }).success).toBe(false);
       });
       it("accepte une fermeture nocturne et construit les dates à Paris", () => {
-        expect(MasterTemplateSchema.safeParse({ ...template, startTime: "17:01", endTime: "04:59" }).success).toBe(true);
+        expect(RestaurantSlotSchema.safeParse({ ...template, startTime: "17:01", endTime: "04:59" }).success).toBe(true);
         const times = shiftDatesForDay("2025-03-29", "20:00", "04:00");
         expect(times.startTime.toISOString()).toBe("2025-03-29T19:00:00.000Z");
         expect(times.endTime.toISOString()).toBe("2025-03-30T02:00:00.000Z");
@@ -97,16 +96,6 @@ describe("Validations Zod", () => {
       expect(() => SwapRequestSchema.parse(swap)).toThrowError(
         "Vous ne pouvez pas échanger un shift avec vous-même"
       );
-    });
-  });
-
-  describe("CompanySettingsSchema", () => {
-    it("valide les paramètres par défaut HCR", () => {
-      const parsed = CompanySettingsSchema.parse({});
-      expect(parsed.noticeDelayDays).toBe(8);
-      expect(parsed.roundingMinutes).toBe(15);
-      expect(parsed.maxWeeklyHours).toBe(48.0);
-      expect(parsed.minDailyRestHours).toBe(11.0);
     });
   });
 });

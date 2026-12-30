@@ -2,7 +2,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { requireUserWithRoles } from "@/lib/auth";
-import { AuditQuerySchema, IdSchema, type AuditQueryInput } from "@/schemas/validations";
+import { AuditQuerySchema, type AuditQueryInput } from "@/schemas/validations";
 import type { Prisma } from "@prisma/client";
 
 export type ActionResult<T = unknown> =
@@ -95,51 +95,3 @@ export async function getAuditLogs(
     return { success: false, error: message };
   }
 }
-
-/**
- * Récupère le détail exhaustif d'un log d'audit.
- * RBAC : MANAGER ou SUPER_ADMIN.
- */
-export async function getAuditLogById(id: string): Promise<ActionResult<AuditLogItem>> {
-  try {
-    await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
-
-    id = IdSchema.parse(id);
-    const log = await prisma.auditLog.findUnique({
-      where: { id },
-      include: {
-        user: {
-          select: {
-            id: true,
-            firstName: true,
-            lastName: true,
-            role: true,
-          },
-        },
-      },
-    });
-
-    if (!log) {
-      return { success: false, error: "Entrée d'audit introuvable.", code: "NOT_FOUND" };
-    }
-
-    const item: AuditLogItem = {
-      id: log.id,
-      action: log.action,
-      tableName: log.tableName,
-      recordId: log.recordId,
-      userId: log.userId,
-      userName: log.user ? `${log.user.lastName} ${log.user.firstName}`.trim() : "Système",
-      userRole: log.user ? log.user.role : null,
-      timestamp: log.timestamp,
-      payloadOld: log.payloadOld,
-      payloadNew: log.payloadNew,
-    };
-
-    return { success: true, data: item };
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Erreur inconnue";
-    return { success: false, error: message };
-  }
-}
-

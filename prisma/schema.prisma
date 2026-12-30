@@ -102,6 +102,10 @@ model User {
   contractWeeklyHours Float    @default(35.0)
   cpAdjustment        Float    @default(0)
   isActive            Boolean  @default(true)
+  /// Code à 4 chiffres de la tablette (haché). Sans code, la personne n'apparaît pas sur la tablette.
+  pinHash             String?
+  pinFailedAttempts   Int       @default(0)
+  pinLockedUntil      DateTime?
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 
@@ -114,6 +118,7 @@ model User {
   replacementRequests   ShiftReplacementRequest[] @relation("ReplacementProposedUser")
   initiatedReplacements ShiftReplacementRequest[] @relation("ReplacementRequestedBy")
   leaveRequests         LeaveRequest[]
+  kioskDevices          KioskDevice[]
 
   @@index([role])
   @@index([isActive])
@@ -242,26 +247,22 @@ model AuditLog {
   @@index([userId])
 }
 
-model MasterTemplate {
-  id         String  @id @default(cuid())
-  name       String
-  weekNumber Int     @default(1)
-  dayOfWeek  Int
-  startTime  String
-  endTime    String
-  roleTarget Role    @default(SALARIE)
-  isActive   Boolean @default(true)
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@index([weekNumber, dayOfWeek, isActive])
-}
-
 model CompanySettings {
   id                String @id @default("default")
   noticeDelayDays   Int    @default(8)
   roundingMinutes   Int    @default(15)
   maxWeeklyHours    Float  @default(48.0)
   minDailyRestHours Float  @default(11.0)
+}
+
+/// Tablette autorisée à pointer. Seul le hachage de son jeton est conservé.
+model KioskDevice {
+  id          String    @id @default(cuid())
+  name        String
+  tokenHash   String    @unique
+  createdById String?
+  createdAt   DateTime  @default(now())
+  revokedAt   DateTime?
+
+  createdBy User? @relation(fields: [createdById], references: [id], onDelete: SetNull)
 }

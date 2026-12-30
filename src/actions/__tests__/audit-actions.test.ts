@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   getAuditLogs,
-  getAuditLogById,
 } from "../audit-actions";
 import { generateAuditCsv } from "@/lib/csv-utils";
 import { prisma } from "@/lib/prisma";
@@ -82,29 +81,6 @@ describe("audit-actions", () => {
           }),
         })
       );
-    });
-  });
-
-  describe("getAuditLogById", () => {
-    it("retourne le détail d'un log existant", async () => {
-      vi.mocked(prisma.auditLog.findUnique).mockResolvedValue(sampleLog);
-
-      const result = await getAuditLogById("log-1");
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.data.id).toBe("log-1");
-        expect(result.data.userName).toBe("Dupuis Alex");
-      }
-    });
-
-    it("retourne NOT_FOUND si le log n'existe pas", async () => {
-      vi.mocked(prisma.auditLog.findUnique).mockResolvedValue(null);
-
-      const result = await getAuditLogById("log-999");
-      expect(result.success).toBe(false);
-      if (!result.success) {
-        expect(result.code).toBe("NOT_FOUND");
-      }
     });
   });
 

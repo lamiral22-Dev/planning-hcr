@@ -2,9 +2,9 @@
  * Règles de pointage : quel service est pointé, et quel écart le manager doit arbitrer.
  * Fonctions pures, partagées par les actions serveur et les pages.
  */
-export const CLOCKING_TOLERANCE_MINUTES = 10;
+const CLOCKING_TOLERANCE_MINUTES = 10;
 /** Un service se pointe au plus tôt deux heures avant son début. */
-export const EARLY_CLOCK_IN_MINUTES = 120;
+const EARLY_CLOCK_IN_MINUTES = 120;
 /** Au-delà, une prise de poste sans fin est un oubli : seul le manager peut la régulariser. */
 export const FORGOTTEN_CLOCK_OUT_HOURS = 16;
 

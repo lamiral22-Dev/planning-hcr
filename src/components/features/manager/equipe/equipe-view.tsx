@@ -5,7 +5,8 @@ import { UserTable } from "./user-table";
 import { UserFormModal } from "./user-form-modal";
 import { UserDeactivateDialog } from "./user-deactivate-dialog";
 import { Button } from "@/components/ui/button";
-import { getUsers, type UserListItem } from "@/actions/user-actions";
+import { getUsers } from "@/actions/user-actions";
+import type { UserListItem } from "@/lib/user-list";
 import { Plus, Search, Users, RefreshCw } from "lucide-react";
 import type { Role } from "@prisma/client";
 

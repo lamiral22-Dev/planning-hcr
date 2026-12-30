@@ -3,7 +3,7 @@
 import React from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import type { UserListItem } from "@/actions/user-actions";
+import type { UserListItem } from "@/lib/user-list";
 import { Edit2, UserCheck, UserX, Clock } from "lucide-react";
 
 interface UserTableProps {
@@ -41,6 +41,7 @@ export function UserTable({
             <th className="px-4 py-3">Rôle HCR</th>
             <th className="px-4 py-3">Contrat Hebdo</th>
             <th className="px-4 py-3">Ajustement CP</th>
+            <th className="px-4 py-3">Code tablette</th>
             <th className="px-4 py-3">Statut</th>
             {canManage && <th className="px-4 py-3 text-right">Actions</th>}
           </tr>
@@ -85,6 +86,7 @@ export function UserTable({
                   </div>
                 </td>
                 <td className="px-4 py-3 text-slate-700">{user.cpAdjustment.toLocaleString("fr-FR")} j</td>
+                <td className="px-4 py-3 text-slate-700">{user.hasPin ? "Défini" : "Aucun"}</td>
                 <td className="px-4 py-3">
                   {user.isActive ? (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">

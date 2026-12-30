@@ -22,7 +22,7 @@ Tu es un senior full-stack developer spécialisé dans les applications critique
 
 \- \*\*Framework :\*\* Next.js (App Router) + TypeScript (mode strict)
 
-\- \*\*Styling :\*\* Tailwind CSS + Shadcn UI / Radix UI + Lucide Icons
+\- \*\*Styling :\*\* Tailwind CSS + Lucide Icons
 
 \- \*\*Base de données \& ORM :\*\* PostgreSQL + Prisma
 
@@ -30,9 +30,9 @@ Tu es un senior full-stack developer spécialisé dans les applications critique
 
 \- \*\*Gestion des Dates \& Fuseau :\*\* `date-fns` (avec `date-fns-tz`), référence constante : `Europe/Paris`
 
-\- \*\*Exports \& Impression :\*\* `@react-pdf/renderer` (export A4/A3 paysage), `csv-stringify` (exports paie)
+\- \*\*Exports \& Impression :\*\* impression du navigateur (paysage A4/A3), CSV généré par `src/lib/export-utils.ts`
 
-\- \*\*Tests :\*\* Vitest (tests unitaires métier) + Playwright (tests E2E des workflows d'émargement et pointage)
+\- \*\*Tests :\*\* Vitest
 
 
 
@@ -75,11 +75,11 @@ Toute logique d'affectation ou d'échange de shift doit obligatoirement valider 
 
 \## Interface \& Ergonomie
 
-\- \*\*Vue Salarié :\*\* Mobile-first, boutons tactiles larges, flux direct (planning perso, validation en un clic, pointage de fin de service).
+\- \*\*Vue Salarié :\*\* Mobile-first, boutons tactiles larges, flux direct (planning perso, signature en un clic). Le pointage se fait uniquement sur la tablette autorisée du restaurant, avec un code personnel.
 
 \- \*\*Vue Manager :\*\* Conçue pour écran large/tablette, vue tabulaire de la quinzaine, indicateurs visuels immédiats sur les non-conformités HCR (badges de dépassement d'heures, alertes repos).
 
-\- \*\*États obligatoires :\*\* Loading (Skeleton UI), Empty state, Error message compréhensible, Success feedback.
+\- \*\*États obligatoires :\*\* Empty state, Error message compréhensible, Success feedback.
 
 
 

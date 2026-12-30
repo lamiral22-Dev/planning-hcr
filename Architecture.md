@@ -1,27 +1,35 @@
-/src
- ├── /app                   # Routage et Pages
- │    ├── (auth)            # Routes publiques (login, reset password)
- │    ├── /manager          # Espace d'administration (protégé par middleware)
- │    │    ├── /planning    # Vue grille quinzaine, création, publication
- │    │    ├── /arbitrage   # Validation des heures et des absences
- │    │    └── /exports     # Génération CSV Paie
- │    └── /salarie          # Espace employé (mobile-first, protégé)
- │         ├── /planning    # Vue liste perso, émargement, PDF
- │         └── /bourses     # Demandes de switch de shifts
- │
- ├── /components            # Composants UI réutilisables
- │    ├── /ui               # Composants Shadcn (boutons, inputs, dialogues)
- │    └── /features         # Composants métier (ShiftCard, PlanningGrid)
- │
- ├── /lib                   # Logique métier pure et utilitaires
- │    ├── prisma.ts         # Instanciation du client BDD
- │    ├── hcr-rules.ts      # 🧠 MOTEUR DE RÈGLES : Calcul des 11h, 48h, 2 jours
- │    ├── time-utils.ts     # Gestion des fuseaux horaires avec date-fns-tz
- │    └── export-utils.ts   # Génération PDF et CSV
- │
- ├── /actions               # Server Actions (Mutations Next.js)
- │    ├── shift-actions.ts  # Création/modification de shift (avec Zod)
- │    └── time-actions.ts   # Pointage, arbitrage et validation
- │
- └── /schemas               # Validation Zod (partagée Front/Back)
-      └── validations.ts    # ex: ShiftSchema, SwapRequestSchema
+# Architecture
+
+```
+prisma/
+  schema.prisma            Modèle de données
+  migrations/              Évolutions du schéma, appliquées par `npm run db:deploy`
+  demo-data.ts             Jeu de démonstration (seed et bouton de réinitialisation)
+  create-admin.ts          Création ou dépannage d'un administrateur
+src/
+  app/
+    (auth)/login           Connexion
+    pointage               Écran de la tablette, réservé aux appareils autorisés
+    salarie/               Espace personnel sur téléphone : planning, échanges, compte
+    manager/               Planning, vue par salarié, arbitrage, paie, équipe, registre, tablettes
+    api/                   Exports CSV, état de santé, données de démonstration
+  actions/                 Actions serveur : seul point d'entrée des modifications
+  components/features/     Écrans, rangés par espace
+  components/ui/           Boutons, fenêtres, bannières
+  lib/                     Logique métier
+    hcr-rules.ts           Repos, plafonds, délai de prévenance, arrondi
+    clocking.ts            Quel service est pointé, quel écart signaler (fonctions pures)
+    clocking-service.ts    Début et fin de service en base
+    kiosk.ts               Tablettes autorisées et vérification des codes
+    pending-clockings.ts   Ce que le manager doit arbitrer
+    payroll.ts             Pointages du mois, source unique de l'aperçu et du fichier
+    auth.ts, password.ts   Sessions et hachage
+  schemas/                 Validation Zod des entrées
+```
+
+## Règles à respecter
+
+- Chaque action serveur vérifie le rôle, valide l'entrée, puis écrit la modification et sa trace d'audit dans la même transaction.
+- Les droits sont contrôlés côté serveur, dans les mises en page, les pages et les actions. Il n'y a pas de middleware.
+- Une action qui modifie des données appelle `refreshViews()`. Ne pas ajouter de `loading.tsx` aux pages concernées (voir `src/lib/refresh-views.ts`).
+- Toute heure affichée passe par `src/lib/time-utils.ts` : le serveur tourne à l'heure universelle.

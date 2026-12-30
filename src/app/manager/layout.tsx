@@ -37,8 +37,8 @@ export default async function ManagerLayout({
                 </span>
               </Link>
 
-              {/* 3 Onglets Principaux avec indicateur actif */}
-              <ManagerNav />
+              {/* Onglets principaux */}
+              <ManagerNav isAdmin={user.role === "SUPER_ADMIN"} />
             </div>
 
             {/* Profil et Déconnexion */}

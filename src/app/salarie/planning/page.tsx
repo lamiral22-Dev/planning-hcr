@@ -2,8 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
 import { SalariePlanningView } from "@/components/features/salarie/planning/salarie-planning-view";
 import { redirect } from "next/navigation";
-import { subDays } from "date-fns";
-import { findShiftToClock, isCoveredByEntry, isForgottenClockOut, plannedBlockEnd } from "@/lib/clocking";
+import { isForgottenClockOut } from "@/lib/clocking";
 
 export default async function SalariePlanningPage() {
   const user = await getCurrentUser();
@@ -42,22 +41,11 @@ export default async function SalariePlanningPage() {
   ]);
 
   const now = new Date();
-  const recentEntries = await prisma.timeEntry.findMany({
-    where: {
-      userId: user.id,
-      OR: [{ rawClockOutTime: null, arbitratedAt: null }, { clockInTime: { gte: subDays(now, 2) } }],
-    },
-    include: { shift: true },
+  const openEntries = await prisma.timeEntry.findMany({
+    where: { userId: user.id, rawClockOutTime: null, arbitratedAt: null },
+    select: { clockInTime: true },
     orderBy: { clockInTime: "desc" },
   });
-  const openEntries = recentEntries.filter((entry) => !entry.rawClockOutTime && !entry.arbitratedAt);
-  const activeEntry = openEntries.find((entry) => !isForgottenClockOut(entry, now));
-  const clockedShiftIds = new Set(recentEntries.map((entry) => entry.shiftId));
-  const publishedShifts = shifts.filter((shift) => shift.status === "PUBLIE");
-  const shiftToClock = findShiftToClock(
-    publishedShifts.filter((shift) => !clockedShiftIds.has(shift.id) && !isCoveredByEntry(shift, recentEntries)),
-    now,
-  );
 
   return (
     <SalariePlanningView
@@ -80,12 +68,7 @@ export default async function SalariePlanningPage() {
       }))}
       cpBalance={{ hireDate: employee.createdAt.toISOString(), adjustment: employee.cpAdjustment }}
       clocking={{
-        activeEntry: activeEntry ? {
-          id: activeEntry.id,
-          clockInTime: activeEntry.clockInTime,
-          plannedEnd: activeEntry.shift ? plannedBlockEnd(activeEntry.shift, publishedShifts) : null,
-        } : null,
-        shiftToClock: shiftToClock ? { startTime: shiftToClock.startTime, endTime: shiftToClock.endTime } : null,
+        activeSince: openEntries.find((entry) => !isForgottenClockOut(entry, now))?.clockInTime ?? null,
         forgottenClockIn: openEntries.find((entry) => isForgottenClockOut(entry, now))?.clockInTime ?? null,
       }}
       replacementRequests={replacementRequests.map((request) => ({

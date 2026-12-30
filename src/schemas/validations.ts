@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { INVALID_SHIFT_TIME_MESSAGE, isValidShiftInterval, isValidShiftTimes } from "@/lib/time-utils";
+import { INVALID_SHIFT_TIME_MESSAGE, isValidShiftInterval } from "@/lib/time-utils";
 import { AssignRestaurantSlotSchema } from "./restaurant-planning";
 
 export { CreateLeaveSchema, ReviewLeaveSchema } from "./leave";
@@ -11,10 +11,22 @@ export const CredentialsSchema = z.object({
   password: z.string().min(1, "Mot de passe requis"),
 });
 export const EmailSchema = CredentialsSchema.shape.email;
-export const NewPasswordSchema = z
+const NewPasswordSchema = z
   .string({ required_error: "Le mot de passe est obligatoire" })
   .min(8, "Le mot de passe doit comporter au moins 8 caractères")
   .max(200, "Le mot de passe est trop long");
+const PinSchema = z.string().regex(/^\d{4}$/, "Le code comporte exactement 4 chiffres");
+/** Nouveau code : les suites et répétitions évidentes sont refusées. */
+export const NewPinSchema = PinSchema.refine(
+  (pin) => !/^(\d)\1{3}$/.test(pin) && !"01234567890".includes(pin) && !"09876543210".includes(pin),
+  "Ce code est trop facile à deviner",
+);
+export const KioskIdentifySchema = z.object({ userId: z.string().min(1), pin: PinSchema });
+export const KioskClockSchema = KioskIdentifySchema.extend({
+  action: z.enum(["START", "END"]),
+  reason: z.string().trim().max(1000).optional(),
+});
+export const KioskNameSchema = z.string().trim().min(1, "Donnez un nom à la tablette").max(60);
 export const ChangePasswordSchema = z.object({
   currentPassword: z.string().min(1, "Le mot de passe actuel est obligatoire"),
   newPassword: NewPasswordSchema,
@@ -23,10 +35,6 @@ export const UserFilterSchema = z.object({
   role: z.enum(["SALARIE", "MANAGER", "SUPER_ADMIN"]).optional(),
   isActive: z.boolean().optional(),
   search: z.string().optional(),
-});
-export const ClockOutInputSchema = z.object({
-  timeEntryId: IdSchema,
-  discrepancyReason: z.string().trim().max(1000).optional(),
 });
 export const OperationalStatusSchema = z.object({
   shiftId: IdSchema,
@@ -40,7 +48,7 @@ export const DuplicateRestaurantWeekSchema = z.object({
   periodStart: AssignRestaurantSlotSchema.shape.date,
   periodEnd: AssignRestaurantSlotSchema.shape.date,
 });
-export const ActionDateSchema = z.date();
+const ActionDateSchema = z.date();
 export const DateRangeSchema = z.object({ startDate: ActionDateSchema, endDate: ActionDateSchema })
   .refine(({ startDate, endDate }) => startDate <= endDate, "Période invalide.");
 export const UpdateShiftInputSchema = z.object({
@@ -50,20 +58,14 @@ export const UpdateShiftInputSchema = z.object({
   endTime: z.coerce.date().optional(),
 }).passthrough();
 
-export const RoleEnum = z.enum(["SALARIE", "MANAGER", "SUPER_ADMIN"]);
-export const ShiftStatusEnum = z.enum([
+const RoleEnum = z.enum(["SALARIE", "MANAGER", "SUPER_ADMIN"]);
+const ShiftStatusEnum = z.enum([
   "BROUILLON",
   "PUBLIE",
   "EN_ATTENTE_DEROGATION",
   "ANNULE",
 ]);
-export const SwapStatusEnum = z.enum([
-  "EN_ATTENTE_EQUIPIER",
-  "EN_ATTENTE_MANAGER",
-  "VALIDE",
-  "REFUSE",
-]);
-export const QualificationStatusEnum = z.enum([
+const QualificationStatusEnum = z.enum([
   "CONFORME",
   "HEURES_MODIFIEES",
   "RETARD",
@@ -111,18 +113,6 @@ export const DerogationAgreementSchema = z.object({
 });
 
 // --- TIME ENTRY SCHEMAS ---
-export const ClockInSchema = z.object({
-  userId: z.string().min(1, "L'identifiant salarié est requis"),
-  shiftId: z.string().optional().nullable(),
-  clockInTime: z.coerce.date().default(() => new Date()),
-});
-
-export const ClockOutSchema = z.object({
-  timeEntryId: z.string().min(1, "L'identifiant du pointage est requis"),
-  rawClockOutTime: z.coerce.date().default(() => new Date()),
-  discrepancyReason: z.string().optional().nullable(),
-});
-
 export const ArbitrateTimeEntrySchema = z
   .object({
     timeEntryId: z.string().min(1, "L'identifiant du pointage est requis"),
@@ -173,30 +163,6 @@ export const ManagerSwapApprovalSchema = z.object({
   rejectedReason: z.string().optional().nullable(),
 });
 
-// --- COMPANY SETTINGS SCHEMAS ---
-export const CompanySettingsSchema = z.object({
-  id: z.string().default("default"),
-  noticeDelayDays: z.number().int().min(0).default(8),
-  roundingMinutes: z.number().int().min(1).default(15),
-  maxWeeklyHours: z.number().positive().default(48.0),
-  minDailyRestHours: z.number().positive().default(11.0),
-});
-
-// --- MASTER TEMPLATE SCHEMAS ---
-export const MasterTemplateSchema = z.object({
-  id: z.string().optional(),
-  name: z.string().min(1, "Le nom du créneau est obligatoire"),
-  weekNumber: z.number().int().min(1).max(2),
-  dayOfWeek: z.number().int().min(1).max(7),
-  startTime: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, "Format heure invalide (HH:mm)"),
-  endTime: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, "Format heure invalide (HH:mm)"),
-  roleTarget: RoleEnum.default("SALARIE"),
-  isActive: z.boolean().default(true),
-}).refine((data) => isValidShiftTimes(data.startTime, data.endTime), {
-  message: INVALID_SHIFT_TIME_MESSAGE,
-  path: ["endTime"],
-});
-
 // --- MISSED CLOCK-IN SCHEMA ---
 export const MissedClockInSchema = z.object({
   shiftId: z.string().min(1, "L'identifiant du shift est obligatoire"),
@@ -238,6 +204,7 @@ export const CreateUserSchema = z.object({
     .default(35.0),
   cpAdjustment: z.number().min(-3650).max(3650).default(0),
   password: NewPasswordSchema,
+  pin: NewPinSchema.optional().or(z.literal("")),
   isActive: z.boolean().default(true),
 });
 
@@ -275,6 +242,7 @@ export const UpdateUserSchema = z.object({
     .optional(),
   cpAdjustment: z.number().min(-3650).max(3650).optional(),
   password: NewPasswordSchema.optional().or(z.literal("")),
+  pin: NewPinSchema.optional().or(z.literal("")),
   isActive: z.boolean().optional(),
 });
 
@@ -295,10 +263,7 @@ export const AuditQuerySchema = z.object({
 
 // Types exportés
 export type ShiftInput = z.infer<typeof ShiftSchema>;
-export type SwapRequestInput = z.infer<typeof SwapRequestSchema>;
 export type ArbitrateTimeEntryInput = z.infer<typeof ArbitrateTimeEntrySchema>;
-export type CompanySettingsInput = z.infer<typeof CompanySettingsSchema>;
-export type MasterTemplateInput = z.infer<typeof MasterTemplateSchema>;
 export type MissedClockInInput = z.infer<typeof MissedClockInSchema>;
 export type CreateUserInput = z.infer<typeof CreateUserSchema>;
 export type UpdateUserInput = z.infer<typeof UpdateUserSchema>;

@@ -4,7 +4,8 @@ import React, { useState, useEffect } from "react";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { CreateUserSchema, UpdateUserSchema } from "@/schemas/validations";
-import { createUser, updateUser, type UserListItem } from "@/actions/user-actions";
+import { createUser, updateUser } from "@/actions/user-actions";
+import type { UserListItem } from "@/lib/user-list";
 import type { Role } from "@prisma/client";
 
 interface UserFormModalProps {
@@ -30,6 +31,7 @@ export function UserFormModal({
   const [contractWeeklyHours, setContractWeeklyHours] = useState<number>(35);
   const [cpAdjustment, setCpAdjustment] = useState(0);
   const [password, setPassword] = useState("");
+  const [pin, setPin] = useState("");
   const [isActive, setIsActive] = useState<boolean>(true);
 
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -58,6 +60,7 @@ export function UserFormModal({
       setIsActive(true);
       setPassword("");
     }
+    setPin("");
     setErrors({});
     setServerError(null);
   }, [userToEdit, isOpen]);
@@ -79,6 +82,7 @@ export function UserFormModal({
         cpAdjustment: Number(cpAdjustment),
         isActive,
         password: password.trim() ? password : undefined,
+        pin,
       };
 
       const parseResult = UpdateUserSchema.safeParse(payload);
@@ -113,6 +117,7 @@ export function UserFormModal({
         cpAdjustment: Number(cpAdjustment),
         isActive,
         password,
+        pin,
       };
 
       const parseResult = CreateUserSchema.safeParse(payload);
@@ -294,6 +299,22 @@ export function UserFormModal({
                 <p className="text-xs text-red-600 mt-1">{errors.password}</p>
               )}
             </div>
+          </div>
+
+          <div>
+            <label htmlFor="user-pin" className="block text-xs font-semibold text-slate-700 mb-1">
+              Code tablette à 4 chiffres {userToEdit?.hasPin ? "(laisser vide pour conserver)" : "(nécessaire pour pointer)"}
+            </label>
+            <input
+              id="user-pin"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={4}
+              value={pin}
+              onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
+              className="w-32 px-3 py-2 border rounded-md text-sm tracking-widest border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            {errors.pin && <p className="text-xs text-red-600 mt-1">{errors.pin}</p>}
           </div>
 
           <div className="mt-6 flex justify-end gap-2 pt-2 border-t border-slate-100">

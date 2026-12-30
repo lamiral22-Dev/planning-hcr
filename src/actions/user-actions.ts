@@ -13,25 +13,12 @@ import {
   type UpdateUserInput,
   type ToggleUserStatusInput,
 } from "@/schemas/validations";
-import type { Role, Prisma } from "@prisma/client";
+import type { Prisma, Role } from "@prisma/client";
+import { toUserListItem, USER_LIST_SELECT, type UserListItem } from "@/lib/user-list";
 
 export type ActionResult<T = unknown> =
   | { success: true; data: T }
   | { success: false; error: string; code?: string; fieldErrors?: Record<string, string[]> };
-
-export interface UserListItem {
-  id: string;
-  matricule: string;
-  email: string;
-  firstName: string;
-  lastName: string;
-  role: Role;
-  contractWeeklyHours: number;
-  cpAdjustment: number;
-  isActive: boolean;
-  createdAt: Date;
-  updatedAt: Date;
-}
 
 /**
  * Récupère la liste des utilisateurs avec filtres optionnels.
@@ -66,25 +53,13 @@ export async function getUsers(filter?: {
       ];
     }
 
-    const users = await prisma.user.findMany({
+    const rows = await prisma.user.findMany({
       where,
-      select: {
-        id: true,
-        matricule: true,
-        email: true,
-        firstName: true,
-        lastName: true,
-        role: true,
-        contractWeeklyHours: true,
-        cpAdjustment: true,
-        isActive: true,
-        createdAt: true,
-        updatedAt: true,
-      },
+      select: USER_LIST_SELECT,
       orderBy: [{ isActive: "desc" }, { lastName: "asc" }, { firstName: "asc" }],
     });
 
-    return { success: true, data: users };
+    return { success: true, data: rows.map(toUserListItem) };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Erreur inconnue";
     return { success: false, error: message };
@@ -130,7 +105,7 @@ export async function createUser(input: CreateUserInput): Promise<ActionResult<U
     const timestamp = new Date();
 
     const createdUser = await prisma.$transaction(async (tx) => {
-      const user = await tx.user.create({
+      const user = toUserListItem(await tx.user.create({
         data: {
           matricule: validated.matricule,
           firstName: validated.firstName,
@@ -141,21 +116,10 @@ export async function createUser(input: CreateUserInput): Promise<ActionResult<U
           cpAdjustment: validated.cpAdjustment,
           isActive: validated.isActive ?? true,
           passwordHash,
+          pinHash: validated.pin ? hashPassword(validated.pin) : null,
         },
-        select: {
-          id: true,
-          matricule: true,
-          email: true,
-          firstName: true,
-          lastName: true,
-          role: true,
-          contractWeeklyHours: true,
-          cpAdjustment: true,
-          isActive: true,
-          createdAt: true,
-          updatedAt: true,
-        },
-      });
+        select: USER_LIST_SELECT,
+      }));
 
       await tx.auditLog.create({
         data: {
@@ -247,27 +211,20 @@ export async function updateUser(input: UpdateUserInput): Promise<ActionResult<U
       updateData.isActive = validated.isActive;
     }
     if (validated.password) updateData.passwordHash = hashPassword(validated.password);
+    if (validated.pin) {
+      updateData.pinHash = hashPassword(validated.pin);
+      updateData.pinFailedAttempts = 0;
+      updateData.pinLockedUntil = null;
+    }
 
     const timestamp = new Date();
 
     const updated = await prisma.$transaction(async (tx) => {
-      const user = await tx.user.update({
+      const user = toUserListItem(await tx.user.update({
         where: { id: validated.id },
         data: updateData,
-        select: {
-          id: true,
-          matricule: true,
-          email: true,
-          firstName: true,
-          lastName: true,
-          role: true,
-          contractWeeklyHours: true,
-          cpAdjustment: true,
-          isActive: true,
-          createdAt: true,
-          updatedAt: true,
-        },
-      });
+        select: USER_LIST_SELECT,
+      }));
 
       await tx.auditLog.create({
         data: {
@@ -334,23 +291,11 @@ export async function toggleUserActiveStatus(
     const timestamp = new Date();
 
     const updated = await prisma.$transaction(async (tx) => {
-      const user = await tx.user.update({
+      const user = toUserListItem(await tx.user.update({
         where: { id: validated.userId },
         data: { isActive: validated.isActive },
-        select: {
-          id: true,
-          matricule: true,
-          email: true,
-          firstName: true,
-          lastName: true,
-          role: true,
-          contractWeeklyHours: true,
-          cpAdjustment: true,
-          isActive: true,
-          createdAt: true,
-          updatedAt: true,
-        },
-      });
+        select: USER_LIST_SELECT,
+      }));
 
       await tx.auditLog.create({
         data: {

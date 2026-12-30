@@ -10,20 +10,20 @@ interface NavLinkItem {
 }
 
 const navItems: NavLinkItem[] = [
-  { href: "/manager/planning", label: "Planning Restaurant" },
-  { href: "/manager/planning-salarie", label: "Consultation Planning Salarié" },
-  { href: "/manager/arbitrage", label: "Arbitrage & Bourse" },
-  { href: "/manager/paie", label: "Exports Paie" },
+  { href: "/manager/planning", label: "Planning" },
+  { href: "/manager/planning-salarie", label: "Par salarié" },
+  { href: "/manager/arbitrage", label: "Arbitrage" },
+  { href: "/manager/paie", label: "Paie" },
   { href: "/manager/equipe", label: "Équipe" },
-  { href: "/manager/audit", label: "Registre d'Audit" },
+  { href: "/manager/audit", label: "Registre" },
 ];
 
-export function ManagerNav() {
+export function ManagerNav({ isAdmin }: { isAdmin: boolean }) {
   const pathname = usePathname();
 
   return (
     <nav className="flex items-center space-x-1" aria-label="Navigation principale manager">
-      {navItems.map((item) => {
+      {[...navItems, ...(isAdmin ? [{ href: "/manager/tablettes", label: "Tablettes" }] : [])].map((item) => {
         const isActive =
           pathname === item.href ||
           (item.href !== "/manager" && pathname.startsWith(`${item.href}/`));

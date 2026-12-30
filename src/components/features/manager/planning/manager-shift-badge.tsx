@@ -6,13 +6,11 @@ import { Badge } from "@/components/ui/badge";
 interface ManagerShiftBadgeProps {
   status: "BROUILLON" | "PUBLIE" | "EN_ATTENTE_DEROGATION" | "ANNULE";
   isLate?: boolean;
-  hasDailyRestViolation?: boolean;
 }
 
 export function ManagerShiftBadge({
   status,
   isLate,
-  hasDailyRestViolation,
 }: ManagerShiftBadgeProps) {
   let badgeVariant: "default" | "secondary" | "danger" | "outline" | "warning" | "success" = "default";
   let label = status as string;
@@ -44,11 +42,6 @@ export function ManagerShiftBadge({
       {isLate && (
         <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 px-1 rounded border border-amber-200">
           J &lt; 8
-        </span>
-      )}
-      {hasDailyRestViolation && (
-        <span className="text-[10px] font-semibold text-rose-700 bg-rose-50 px-1 rounded border border-rose-200">
-          ⚠️ Repos &lt; 11h
         </span>
       )}
     </div>
