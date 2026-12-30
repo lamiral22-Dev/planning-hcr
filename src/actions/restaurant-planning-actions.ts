@@ -7,9 +7,10 @@ import {
   RestaurantSlotSchema, AssignRestaurantSlotSchema, RestaurantClosureSchema,
   ReplacementResponseSchema, DuplicateRestaurantWeekSchema, IdSchema,
 } from "@/schemas/validations";
-import { fromAppTime, shiftDatesForDay, toAppTime } from "@/lib/time-utils";
+import { appDayKey, formatAppTime, fromAppTime, shiftDatesForDay, toAppTime } from "@/lib/time-utils";
 import {
   checkNoticePeriod,
+  shiftsAround,
   validateProjectedShiftDailyRest,
   validateMaxConsecutiveWorkedDays,
   validateWeeklyHours,
@@ -17,7 +18,7 @@ import {
 } from "@/lib/hcr-rules";
 import { addDays, differenceInCalendarDays, format, startOfWeek } from "date-fns";
 import { Prisma, type RestaurantSlot, type Shift, type ShiftReplacementRequest } from "@prisma/client";
-import { conflictingLeaves, removeLeaveDays, shiftLeaveDays } from "@/lib/leave-utils";
+import { conflictingLeaves, leaveDate, leaveKey, overlapsLeave, removeLeaveDays, shiftLeaveDays } from "@/lib/leave-utils";
 
 export type RestaurantActionResult<T = unknown> =
   | { success: true; data: T }
@@ -40,10 +41,10 @@ export async function saveRestaurantSlot(input: unknown): Promise<RestaurantActi
       const updated = current
         ? await tx.restaurantSlot.update({
             where: { id: current.id },
-            data: { name: slot.name, startTime: slot.startTime, endTime: slot.endTime, closedDays: slot.closedDays, isActive: slot.isActive },
+            data: { name: slot.name, startTime: slot.startTime, endTime: slot.endTime, closedDays: slot.closedDays, isActive: slot.isActive, requiredCount: slot.requiredCount },
           })
         : await tx.restaurantSlot.create({
-            data: { name: slot.name, startTime: slot.startTime, endTime: slot.endTime, closedDays: slot.closedDays, isActive: slot.isActive },
+            data: { name: slot.name, startTime: slot.startTime, endTime: slot.endTime, closedDays: slot.closedDays, isActive: slot.isActive, requiredCount: slot.requiredCount },
           });
       await tx.auditLog.create({
         data: {
@@ -129,7 +130,7 @@ export async function assignRestaurantSlot(
   try {
     refreshViews();
     const actor = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
-    const { slotId, userId, date, forceOverrideLeave } = AssignRestaurantSlotSchema.parse(input);
+    const { slotId, userId, date, forceOverrideLeave, replaceShiftId } = AssignRestaurantSlotSchema.parse(input);
     const startOfDay = shiftDatesForDay(date, "00:00", "23:59").startTime;
     const nextDay = shiftDatesForDay(format(addDays(toAppTime(startOfDay), 1), "yyyy-MM-dd"), "00:00", "00:01").startTime;
 
@@ -171,18 +172,18 @@ export async function assignRestaurantSlot(
         },
         orderBy: { id: "asc" },
       });
-      const occupied = occupants[0];
+      const alreadyThere = occupants.find((shift) => shift.userId === userId);
+      if (alreadyThere) return { success: true as const, data: alreadyThere };
+      // Plusieurs personnes peuvent tenir le même poste : sans remplacement demandé, on ajoute.
+      const occupied = replaceShiftId ? occupants.find((shift) => shift.id === replaceShiftId) : undefined;
+      if (replaceShiftId && !occupied) {
+        return { success: false as const, error: "Le service à remplacer a changé. Actualisez la page." };
+      }
       if (occupied?.leaveAction) {
         return { success: false as const, error: "Ce créneau attend une décision du salarié concernant son congé." };
       }
-      if (occupants.length > 1) {
-        return { success: false as const, error: "Plusieurs shifts occupent déjà cette case. Corrigez la donnée avant de poursuivre." };
-      }
-      if (occupants.some((shift) => shift.userId === userId)) {
-        return { success: true as const, data: occupied };
-      }
       if (leaves.length && occupied) {
-        return { success: false as const, error: "Libérez d'abord cette case avant de modifier le congé." };
+        return { success: false as const, error: "Cette personne a un congé validé : elle ne peut pas remplacer un collègue sur ce créneau." };
       }
 
       const settings = await tx.companySettings.findUnique({ where: { id: "default" } });
@@ -213,7 +214,7 @@ export async function assignRestaurantSlot(
         }
 
         const existing = await tx.shift.findMany({
-          where: { userId, status: { not: "ANNULE" }, id: { not: occupied.id } },
+          where: { userId, status: { not: "ANNULE" }, id: { not: occupied.id }, ...shiftsAround(slotShift) },
           select: { startTime: true, endTime: true },
         });
         const violation = validateAssignment(existing, slotShift);
@@ -243,7 +244,7 @@ export async function assignRestaurantSlot(
       }
 
       const existing = await tx.shift.findMany({
-        where: { userId, status: { not: "ANNULE" } },
+        where: { userId, status: { not: "ANNULE" }, ...shiftsAround(slotShift) },
         select: { startTime: true, endTime: true },
       });
       const violation = validateAssignment(existing, slotShift);
@@ -316,7 +317,7 @@ export async function respondToReplacementRequest(
           return { success: false as const, error: "Le remplaçant a un congé validé sur ce créneau." };
         }
         const existing = await tx.shift.findMany({
-          where: { userId: request.proposedUserId, status: { not: "ANNULE" } },
+          where: { userId: request.proposedUserId, status: { not: "ANNULE" }, ...shiftsAround(request.shift) },
           select: { startTime: true, endTime: true },
         });
         const violation = validateAssignment(existing, request.shift);
@@ -390,7 +391,7 @@ export async function duplicateRestaurantWeek(
   sourceWeek: string,
   periodStart: string,
   periodEnd: string,
-): Promise<RestaurantActionResult<{ createdCount: number; skippedCount: number }>> {
+): Promise<RestaurantActionResult<{ createdCount: number; skippedCount: number; skipped: Record<string, number> }>> {
   try {
     refreshViews();
     const actor = await requireUserWithRoles(["MANAGER", "SUPER_ADMIN"]);
@@ -418,108 +419,93 @@ export async function duplicateRestaurantWeek(
         return { success: false as const, error: "Aucune affectation de créneau à dupliquer cette semaine." };
       }
 
-      const slots = await tx.restaurantSlot.findMany({ where: { isActive: true } });
-      const slotById = new Map(slots.map((slot) => [slot.id, slot]));
-      for (const slotId of slots.map((slot) => slot.id).sort()) {
+      const activeSlots = await tx.restaurantSlot.findMany({ where: { isActive: true } });
+      for (const slotId of activeSlots.map((slot) => slot.id).sort()) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`restaurant-slot:${slotId}`}, 0))`;
       }
-      let createdCount = 0;
-      let skippedCount = 0;
+      const userIds = [...new Set(sourceShifts.map((shift) => shift.userId))].sort();
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id IN (${Prisma.join(userIds)}) ORDER BY id FOR UPDATE`;
+
+      // Tout est lu en une fois : dupliquer un mois ne doit pas coûter plusieurs requêtes par service.
+      const period = {
+        startTime: shiftDatesForDay(periodStart, "00:00", "23:59").startTime,
+        endTime: shiftDatesForDay(periodEnd, "00:00", "23:59").endTime,
+      };
+      const around = shiftsAround(period);
+      const [slots, users, closures, leaves, knownShifts] = await Promise.all([
+        tx.restaurantSlot.findMany({ where: { isActive: true } }),
+        tx.user.findMany({
+          where: { id: { in: userIds }, role: { in: ["SALARIE", "MANAGER"] }, isActive: true }, select: { id: true },
+        }),
+        tx.restaurantClosure.findMany({ where: { date: { gte: leaveDate(periodStart), lte: leaveDate(periodEnd) } } }),
+        tx.leaveRequest.findMany({
+          where: {
+            userId: { in: userIds }, status: "APPROUVE",
+            startDate: { lte: leaveDate(format(addDays(end, 1), "yyyy-MM-dd")) }, endDate: { gte: leaveDate(periodStart) },
+          },
+        }),
+        tx.shift.findMany({
+          where: { status: { not: "ANNULE" }, ...around },
+          select: { userId: true, slotId: true, startTime: true, endTime: true },
+        }),
+      ]);
+      const slotById = new Map(slots.map((slot) => [slot.id, slot]));
+      const activeUsers = new Set(users.map((user) => user.id));
+      const closureByCell = new Map(closures.map((closure) => [`${closure.slotId}:${leaveKey(closure.date)}`, closure.isClosed]));
+      // Une case déjà pourvue avant la duplication est laissée telle quelle.
+      const filledCells = new Set(knownShifts.map((shift) => `${shift.slotId}:${appDayKey(shift.startTime)}`));
+      const shiftsByUser = new Map<string, { startTime: Date; endTime: Date }[]>();
+      for (const shift of knownShifts) {
+        shiftsByUser.set(shift.userId, [...(shiftsByUser.get(shift.userId) ?? []), shift]);
+      }
+
+      const toCreate: Prisma.ShiftCreateManyInput[] = [];
+      const skipped: Record<string, number> = {};
+      const skip = (reason: string) => { skipped[reason] = (skipped[reason] ?? 0) + 1; };
       for (let day = start; day <= end; day = addDays(day, 1)) {
         const dayString = format(day, "yyyy-MM-dd");
-        const sourceWeekday = ((day.getDay() + 6) % 7);
-        const sourceShiftsForDay = sourceShifts.filter((shift) =>
-          ((toAppTime(shift.startTime).getDay() + 6) % 7) === sourceWeekday
-        );
-        for (const sourceShift of sourceShiftsForDay) {
-          if (!sourceShift.slotId) continue;
+        const weekday = (day.getDay() + 6) % 7;
+        for (const sourceShift of sourceShifts) {
+          if (!sourceShift.slotId || (toAppTime(sourceShift.startTime).getDay() + 6) % 7 !== weekday) continue;
           const slot = slotById.get(sourceShift.slotId);
-          if (!slot) {
-            skippedCount++;
-            continue;
+          const cell = `${sourceShift.slotId}:${dayString}`;
+          if (!slot) { skip("poste archivé"); continue; }
+          if (!activeUsers.has(sourceShift.userId)) { skip("salarié inactif"); continue; }
+          if (closureByCell.get(cell) ?? slot.closedDays.includes(weekday + 1)) { skip("poste fermé"); continue; }
+          if (filledCells.has(cell)) { skip("case déjà pourvue"); continue; }
+          const times = shiftDatesForDay(dayString, formatAppTime(sourceShift.startTime), formatAppTime(sourceShift.endTime));
+          if (leaves.some((leave) => leave.userId === sourceShift.userId && overlapsLeave(leave, times.startTime, times.endTime))) {
+            skip("congé validé"); continue;
           }
-          const targetTimes = shiftDatesForDay(dayString, format(toAppTime(sourceShift.startTime), "HH:mm"), format(toAppTime(sourceShift.endTime), "HH:mm"));
-          const targetDate = new Date(`${dayString}T12:00:00`);
-          const closureDate = new Date(Date.UTC(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate()));
-          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${slot.id}:${dayString}`}, 0))`;
-          await tx.$queryRaw`SELECT id FROM "RestaurantSlot" WHERE id = ${slot.id} FOR UPDATE`;
-          const currentSlot = await tx.restaurantSlot.findUnique({ where: { id: slot.id } });
-          if (!currentSlot?.isActive) {
-            skippedCount++;
-            continue;
+          const near = shiftsAround(times);
+          const known = shiftsByUser.get(sourceShift.userId) ?? [];
+          if (validateAssignment(known.filter((shift) =>
+            shift.startTime < near.startTime.lt && shift.endTime > near.endTime.gt), times)) {
+            skip("règle HCR"); continue;
           }
-          const employee = await tx.user.findFirst({
-            where: { id: sourceShift.userId, role: { in: ["SALARIE", "MANAGER"] }, isActive: true },
-            select: { id: true },
-          });
-          if (!employee) {
-            skippedCount++;
-            continue;
-          }
-          await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${sourceShift.userId} FOR UPDATE`;
-          if ((await conflictingLeaves(tx, sourceShift.userId, targetTimes.startTime, targetTimes.endTime)).length) {
-            skippedCount++;
-            continue;
-          }
-          const closure = await tx.restaurantClosure.findUnique({
-            where: { slotId_date: { slotId: slot.id, date: closureDate } },
-          });
-          if (closure?.isClosed ?? currentSlot.closedDays.includes(sourceWeekday + 1)) {
-            skippedCount++;
-            continue;
-          }
-          const occupied = await tx.shift.findFirst({
-            where: {
-              slotId: slot.id,
-              startTime: { gte: targetTimes.startTime, lt: shiftDatesForDay(format(addDays(day, 1), "yyyy-MM-dd"), "00:00", "00:01").startTime },
-              status: { not: "ANNULE" },
-            },
-          });
-          if (occupied) {
-            skippedCount++;
-            continue;
-          }
-          const existing = await tx.shift.findMany({
-            where: { userId: sourceShift.userId, status: { not: "ANNULE" } },
-            select: { startTime: true, endTime: true },
-          });
-          const violation = validateAssignment(existing, targetTimes);
-          if (violation) {
-            skippedCount++;
-            continue;
-          }
-          const created = await tx.shift.create({
-            data: {
-              slotId: slot.id,
-              userId: sourceShift.userId,
-              startTime: targetTimes.startTime,
-              endTime: targetTimes.endTime,
-              status: "BROUILLON",
-            },
-          });
-          await tx.auditLog.create({
-            data: {
-              action: "SHIFT_CREATED",
-              tableName: "Shift",
-              recordId: created.id,
-              userId: actor.id,
-              payloadOld: Prisma.JsonNull,
-              payloadNew: json(created),
-            },
-          });
-          createdCount++;
+          toCreate.push({ slotId: slot.id, userId: sourceShift.userId, ...times, status: "BROUILLON" });
+          shiftsByUser.set(sourceShift.userId, [...known, times]);
         }
       }
+
+      const created = await tx.shift.createManyAndReturn({ data: toCreate });
+      await tx.auditLog.createMany({
+        data: created.map((shift) => ({
+          action: "SHIFT_CREATED", tableName: "Shift", recordId: shift.id, userId: actor.id, payloadNew: json(shift),
+        })),
+      });
+      const createdCount = created.length;
+      const skippedCount = Object.values(skipped).reduce((total, count) => total + count, 0);
       await tx.auditLog.create({
         data: {
           action: "RESTAURANT_WEEK_DUPLICATED",
           tableName: "Shift",
           recordId: "BATCH",
           userId: actor.id,
-          payloadNew: { sourceWeek, periodStart, periodEnd, createdCount, skippedCount },
+          payloadNew: { sourceWeek, periodStart, periodEnd, createdCount, skippedCount, skipped },
         },
       });
-      return { success: true as const, data: { createdCount, skippedCount } };
+      return { success: true as const, data: { createdCount, skippedCount, skipped } };
     }, { maxWait: 10_000, timeout: 120_000 });
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : "Erreur inattendue." };

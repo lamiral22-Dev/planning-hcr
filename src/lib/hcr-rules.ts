@@ -64,6 +64,14 @@ export interface ShiftSwapValidationResult {
 }
 
 /**
+ * Filtre des services utiles aux contrôles : aucune règle ne regarde à plus d'une semaine de distance,
+ * inutile donc de relire tout l'historique du salarié.
+ */
+export function shiftsAround({ startTime, endTime }: ShiftTimeInterval) {
+  return { startTime: { lt: addDays(endTime, 14) }, endTime: { gt: addDays(startTime, -14) } };
+}
+
+/**
  * 1. Repos quotidien (11h)
  * Vérifie que l'écart entre la fin du shift précédent et le début du shift suivant est >= 11h.
  */

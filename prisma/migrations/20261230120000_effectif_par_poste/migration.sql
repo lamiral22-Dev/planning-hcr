@@ -1,0 +1,1 @@
+ALTER TABLE "RestaurantSlot" ADD COLUMN "requiredCount" INTEGER NOT NULL DEFAULT 1;

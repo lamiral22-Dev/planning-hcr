@@ -19,6 +19,7 @@ import {
   validateWeeklyRestDays,
   validateMaxConsecutiveWorkedDays,
   checkNoticePeriod,
+  shiftsAround,
   HCR_RULES,
 } from "@/lib/hcr-rules";
 import { Prisma, type Shift } from "@prisma/client";
@@ -193,6 +194,7 @@ export async function updateShift(
           userId: validated.userId,
           id: { not: shiftId },
           status: { not: "ANNULE" },
+          ...shiftsAround(validated),
         },
         select: { id: true, startTime: true, endTime: true },
       });

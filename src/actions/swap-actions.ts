@@ -9,7 +9,7 @@ import {
   PeerSwapResponseSchema,
   ManagerSwapApprovalSchema,
 } from "@/schemas/validations";
-import { validateShiftSwapEligibility } from "@/lib/hcr-rules";
+import { shiftsAround, validateShiftSwapEligibility } from "@/lib/hcr-rules";
 import type { ShiftSwap, Shift, Prisma } from "@prisma/client";
 
 export type ActionResult<T = unknown> =
@@ -170,7 +170,7 @@ export async function respondToSwapRequest(input: {
           return { success: false as const, error: "Un congé validé couvre ce créneau.", code: "HCR_COMPLIANCE_VIOLATION" };
         }
         const targetUserShifts = await tx.shift.findMany({
-          where: { userId: user.id, status: { not: "ANNULE" } },
+          where: { userId: user.id, status: { not: "ANNULE" }, ...shiftsAround(swap.shift) },
           select: { id: true, startTime: true, endTime: true },
         });
         const shiftToTake = { id: swap.shift.id, startTime: swap.shift.startTime, endTime: swap.shift.endTime };
@@ -279,7 +279,7 @@ export async function arbitrateShiftSwap(input: {
           return { success: false as const, error: "Un congé validé couvre ce créneau.", code: "HCR_COMPLIANCE_VIOLATION" };
         }
         const targetUserShifts = await tx.shift.findMany({
-          where: { userId: swap.targetUserId, status: { not: "ANNULE" } },
+          where: { userId: swap.targetUserId, status: { not: "ANNULE" }, ...shiftsAround(swap.shift) },
           select: { id: true, startTime: true, endTime: true },
         });
         const shiftToTake = { id: swap.shift.id, startTime: swap.shift.startTime, endTime: swap.shift.endTime };
